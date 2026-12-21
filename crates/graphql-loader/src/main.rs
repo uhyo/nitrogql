@@ -218,3 +218,20 @@ fn read_str_ptr(ptr: *const u8, len: usize) -> String {
     let slice = unsafe { slice::from_raw_parts(ptr, len) };
     String::from_utf8(slice.to_vec()).unwrap()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_config_keeps_previous_config() {
+        let config = "extensions:\n  nitrogql:\n    generate:\n      export:\n        defaultExportForOperation: false\n";
+        assert!(load_config_impl(config));
+        assert!(!load_config_impl("schema: ["));
+        let message = RESULT.with(|cell| cell.borrow().clone()).unwrap();
+        assert!(message.starts_with("Invalid config file: "), "{message}");
+        CONFIG.with(|cell| {
+            assert!(!cell.borrow().generate.export.default_export_for_operation);
+        });
+    }
+}
