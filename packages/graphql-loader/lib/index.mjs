@@ -36,7 +36,6 @@ export default function graphQLLoader(source) {
   const callback = this.async();
   /** @type {SharedLoader | undefined} */
   let shared;
-  let broken = false;
   (async () => {
     const options = this.getOptions();
     const configFile = options?.configFile;
@@ -85,18 +84,19 @@ export default function graphQLLoader(source) {
         }
       }
     } catch (error) {
-      broken = isBrokenLoaderError(error);
-      if (broken && sharedLoader === loaderPromise) {
-        // The loader cannot be used after it traps (every later call traps too).
-        // Let the next file create a new one, so that the failure does not
-        // last until the process restarts (e.g. in watch mode).
+      if (isBrokenLoaderError(error) && sharedLoader === loaderPromise) {
+        // The loader cannot be used after it traps (every later conversion
+        // traps too). Let the next file create a new one, so that the failure
+        // does not last until the process restarts (e.g. in watch mode).
         sharedLoader = undefined;
       }
       throw error;
     } finally {
-      // The loader lives as long as the process, so free the task on errors too
-      // (unless the loader is broken, in which case freeing would trap again).
-      if (!broken) {
+      // The loader lives as long as the process, so free the task on errors
+      // too, unless the loader has been dropped as broken (by this file or by
+      // another file converted at the same time), in which case freeing would
+      // trap and hide the original error.
+      if (sharedLoader === loaderPromise) {
         task?.free();
       }
     }
@@ -108,10 +108,12 @@ export default function graphQLLoader(source) {
       },
     )
     .finally(() => {
-      if (shared === undefined || broken) {
-        return;
+      let log;
+      try {
+        log = shared?.loader.getLog();
+      } catch {
+        // The loader is broken.
       }
-      const log = shared.loader.getLog();
       if (log !== undefined) {
         console.debug(log);
       }

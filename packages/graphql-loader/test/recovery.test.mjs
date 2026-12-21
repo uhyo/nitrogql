@@ -1,11 +1,12 @@
 // Requires the WebAssembly module to be built (see CONTRIBUTING.md).
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, test } from "node:test";
+import { after, afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import webpack from "webpack";
+import graphQLLoader from "../lib/index.mjs";
 
 const loaderPath = fileURLToPath(new URL("../lib/index.cjs", import.meta.url));
 
@@ -17,11 +18,16 @@ const instances = [];
 const originalInstantiate = WebAssembly.instantiate;
 WebAssembly.instantiate = async (...args) => {
   const result = await originalInstantiate(...args);
-  instances.push(
-    result instanceof WebAssembly.Instance ? result : result.instance,
-  );
+  const instance =
+    result instanceof WebAssembly.Instance ? result : result.instance;
+  if ("initiate_task" in instance.exports) {
+    instances.push(instance);
+  }
   return result;
 };
+after(() => {
+  WebAssembly.instantiate = originalInstantiate;
+});
 
 /**
  * Returns the number of tasks left in given instance.
@@ -43,6 +49,9 @@ query Q {
 }
 `;
 // Selections nested deep enough to overflow the stack while parsing.
+// This throws a RangeError, or a RuntimeError if the stack of the Rust code
+// overflows first.
+const brokenLoaderError = /Maximum call stack size exceeded|RuntimeError/;
 const deeplyNested = `query Deep ${"{ a ".repeat(100_000)}${"}".repeat(100_000)}`;
 
 let dir;
@@ -109,7 +118,7 @@ test("a broken loader is replaced for later files", async () => {
 
   const errors = await build(["deep"]);
   assert.equal(errors.length, 1);
-  assert.match(errors[0], /Maximum call stack size exceeded/);
+  assert.match(errors[0], brokenLoaderError);
 
   // a later build in the same process is not affected
   assert.deepEqual(await build(["valid"]), []);
@@ -148,6 +157,7 @@ test("tasks are freed when the conversion fails", async () => {
     "wrongName.graphql",
     `#import G from "./fragment.graphql"\nquery Q { ...G }\n`,
   );
+  const instanceCount = instances.length;
   const errors = await build([
     "valid",
     "missing",
@@ -155,5 +165,44 @@ test("tasks are freed when the conversion fails", async () => {
     "wrongName",
   ]);
   assert.equal(errors.length, 3);
+  // these errors do not break the loader
+  assert.equal(instances.length, instanceCount);
   assert.equal(remainingTasks(instances.at(-1)), 0);
+});
+
+/**
+ * Converts `<name>.graphql` with the loader, without webpack.
+ * @param {string} name
+ */
+function convert(name) {
+  const resourcePath = path.join(dir, `${name}.graphql`);
+  return new Promise((resolve, reject) => {
+    graphQLLoader.call(
+      {
+        async: () => (err, result) => (err ? reject(err) : resolve(result)),
+        getOptions: () => ({}),
+        addDependency() {},
+        rootContext: dir,
+        resourcePath,
+      },
+      readFileSync(resourcePath, "utf-8"),
+    );
+  });
+}
+
+test("an error is not hidden when another file breaks the loader meanwhile", async () => {
+  write(
+    "missing.graphql",
+    `#import F from "./nowhere.graphql"\nquery Q { ...F }\n`,
+  );
+  write("deep.graphql", deeplyNested);
+  // missing.graphql waits for reading nowhere.graphql
+  // while deep.graphql breaks the loader.
+  const [missing, deep] = await Promise.allSettled([
+    convert("missing"),
+    convert("deep"),
+  ]);
+  assert.equal(deep.status, "rejected");
+  assert.equal(missing.status, "rejected");
+  assert.equal(missing.reason.code, "ENOENT");
 });

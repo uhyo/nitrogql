@@ -1,9 +1,9 @@
 // Requires the WebAssembly module to be built (see CONTRIBUTING.md).
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, test } from "node:test";
+import { after, afterEach, beforeEach, test } from "node:test";
 import { rollup } from "rollup";
 
 /**
@@ -14,11 +14,16 @@ const instances = [];
 const originalInstantiate = WebAssembly.instantiate;
 WebAssembly.instantiate = async (...args) => {
   const result = await originalInstantiate(...args);
-  instances.push(
-    result instanceof WebAssembly.Instance ? result : result.instance,
-  );
+  const instance =
+    result instanceof WebAssembly.Instance ? result : result.instance;
+  if ("initiate_task" in instance.exports) {
+    instances.push(instance);
+  }
   return result;
 };
+after(() => {
+  WebAssembly.instantiate = originalInstantiate;
+});
 // imported after the above, which observes the creation of the loader
 const { default: nitrogql } = await import("../lib/index.mjs");
 
@@ -42,6 +47,9 @@ query Q {
 }
 `;
 // Selections nested deep enough to overflow the stack while parsing.
+// This throws a RangeError, or a RuntimeError if the stack of the Rust code
+// overflows first.
+const brokenLoaderError = /Maximum call stack size exceeded|RuntimeError/;
 const deeplyNested = `query Deep ${"{ a ".repeat(100_000)}${"}".repeat(100_000)}`;
 
 let dir;
@@ -82,7 +90,7 @@ test("a broken loader is replaced for later files", async () => {
   await build(["valid"]);
   const instanceCount = instances.length;
 
-  await assert.rejects(build(["deep"]), /Maximum call stack size exceeded/);
+  await assert.rejects(build(["deep"]), brokenLoaderError);
 
   // a later build in the same process is not affected
   await build(["valid"]);
@@ -115,10 +123,44 @@ test("tasks are freed when the conversion fails", async () => {
     "wrongName.graphql",
     `#import G from "./fragment.graphql"\nquery Q { ...G }\n`,
   );
+  const instanceCount = instances.length;
   for (const name of ["missing", "importsBroken", "wrongName"]) {
     await assert.rejects(build([name]));
   }
   write("valid.graphql", valid);
   await build(["valid"]);
+  // these errors do not break the loader
+  assert.equal(instances.length, instanceCount);
   assert.equal(remainingTasks(instances.at(-1)), 0);
+});
+
+/**
+ * Converts `<name>.graphql` with the plugin, without rollup.
+ * @param {string} name
+ */
+function convert(name) {
+  const id = path.join(dir, `${name}.graphql`);
+  const plugin = nitrogql({ include: ["**/*.graphql"] });
+  return plugin.transform.call(
+    { addWatchFile() {} },
+    readFileSync(id, "utf-8"),
+    id,
+  );
+}
+
+test("an error is not hidden when another file breaks the loader meanwhile", async () => {
+  write(
+    "missing.graphql",
+    `#import F from "./nowhere.graphql"\nquery Q { ...F }\n`,
+  );
+  write("deep.graphql", deeplyNested);
+  // missing.graphql waits for reading nowhere.graphql
+  // while deep.graphql breaks the loader.
+  const [missing, deep] = await Promise.allSettled([
+    convert("missing"),
+    convert("deep"),
+  ]);
+  assert.equal(deep.status, "rejected");
+  assert.equal(missing.status, "rejected");
+  assert.equal(missing.reason.code, "ENOENT");
 });
