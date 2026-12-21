@@ -189,4 +189,38 @@ mod tests {
         let js = emit_js(&tasks, task_id, &Default::default()).unwrap();
         assert_snapshot!(js);
     }
+
+    #[test]
+    fn local_fragment_using_import() {
+        let mut tasks = Tasks::new();
+        let task_id = initiate_task(
+            &mut tasks,
+            PathBuf::from("/path/to/frag.graphql"),
+            r#"
+            #import Frag1 from "./frag1.graphql"
+            fragment Local on Query {
+                test
+                ...Frag1
+            }
+            "#
+            .to_string(),
+        )
+        .unwrap();
+        load_file(
+            &mut tasks,
+            task_id,
+            PathBuf::from("/path/to/frag1.graphql"),
+            r#"
+            fragment Frag1 on Query {
+                test2
+            }
+            "#
+            .to_string(),
+        )
+        .unwrap();
+        let required_files = get_required_files(&mut tasks, task_id).unwrap();
+        assert_eq!(required_files.len(), 0);
+        let js = emit_js(&tasks, task_id, &Default::default()).unwrap();
+        assert_snapshot!(js);
+    }
 }
