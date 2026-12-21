@@ -721,6 +721,8 @@ mod string_escapes {
             error(r#"{ foo(arg: "\u{FFFFFFFFFFFF}") }"#).1,
             r"\u{FFFFFFFFFFFF}"
         );
+        // in the path of an import
+        assert_eq!(error("#import Foo from \"\\uD800\"\n{ foo }").1, r"\uD800");
         // in type system documents too
         let source = r#"type Query { foo(arg: String = "\uD800"): String }"#;
         let err: PositionedError = parse_type_system_document(source, 0).unwrap_err().into();
