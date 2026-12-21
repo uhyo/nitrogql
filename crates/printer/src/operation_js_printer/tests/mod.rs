@@ -167,6 +167,23 @@ fn can_print_mutually_recursive_fragments() {
     assert_snapshot!(print_js(&document));
 }
 
+#[test]
+fn print_empty_list_and_object_values() {
+    // Empty `arguments`, `directives` and `variableDefinitions` are omitted,
+    // but empty list and object values are kept.
+    let document = parse(
+        r#"
+        query MyQuery($a: [Int!] = [], $b: Filter = {}) {
+            users(ids: [], filter: {}) {
+                id
+            }
+        }
+    "#,
+    );
+
+    assert_snapshot!(print_js(&document));
+}
+
 fn parse(str: &str) -> OperationDocument<'_> {
     let doc = parse_operation_document(str, 0).unwrap();
     let (document, _) = resolve_operation_extensions(doc).unwrap();
