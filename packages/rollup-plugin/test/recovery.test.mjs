@@ -123,11 +123,13 @@ test("tasks are freed when the conversion fails", async () => {
     "wrongName.graphql",
     `#import G from "./fragment.graphql"\nquery Q { ...G }\n`,
   );
+  write("valid.graphql", valid);
+  // create the loader first
+  await build(["valid"]);
   const instanceCount = instances.length;
   for (const name of ["missing", "importsBroken", "wrongName"]) {
     await assert.rejects(build([name]));
   }
-  write("valid.graphql", valid);
   await build(["valid"]);
   // these errors do not break the loader
   assert.equal(instances.length, instanceCount);

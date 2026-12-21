@@ -157,6 +157,8 @@ test("tasks are freed when the conversion fails", async () => {
     "wrongName.graphql",
     `#import G from "./fragment.graphql"\nquery Q { ...G }\n`,
   );
+  // create the loader first
+  assert.deepEqual(await build(["valid"]), []);
   const instanceCount = instances.length;
   const errors = await build([
     "valid",
