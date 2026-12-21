@@ -685,6 +685,11 @@ mod string_escapes {
         // a surrogate pair denotes one character
         assert_eq!(string_argument(r#""a\uD83D\uDE00b""#), "a😀b");
         assert_eq!(string_argument(r#""\ud83d\ude00""#), "😀");
+        // the first and last characters denoted by surrogate pairs
+        assert_eq!(string_argument(r#""\uD800\uDC00""#), "\u{10000}");
+        assert_eq!(string_argument(r#""\uDBFF\uDFFF""#), "\u{10FFFF}");
+        // around the surrogates
+        assert_eq!(string_argument(r#""\uD7FF\uE000""#), "\u{D7FF}\u{E000}");
         // an escaped backslash followed by `u`
         assert_eq!(string_argument(r#""\\uD800""#), r"\uD800");
         // escape sequences are not interpreted outside of normal string values
@@ -703,6 +708,9 @@ mod string_escapes {
             )
         );
         assert_eq!(error(r#"{ foo(arg: "\uDE00") }"#).1, r"\uDE00");
+        assert_eq!(error(r#"{ foo(arg: "\udbff") }"#).1, r"\udbff");
+        // a trailing surrogate followed by a leading one
+        assert_eq!(error(r#"{ foo(arg: "\uDE00\uD83D") }"#).1, r"\uDE00");
         assert_eq!(error(r#"{ foo(arg: "\uD83D\u0041") }"#).1, r"\uD83D");
         assert_eq!(error(r#"{ foo(arg: "\uD83D\u{DE00}") }"#).1, r"\uD83D");
         // the braced form does not form surrogate pairs
