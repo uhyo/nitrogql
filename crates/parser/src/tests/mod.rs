@@ -647,3 +647,75 @@ mod spans {
         assert_eq!(error_text("query Foo {"), "");
     }
 }
+
+#[cfg(test)]
+mod string_escapes {
+    use crate::parser::{parse_operation_document, parse_type_system_document};
+    use nitrogql_ast::{
+        operation_ext::ExecutableDefinitionExt, selection_set::Selection, value::Value,
+    };
+    use nitrogql_error::PositionedError;
+
+    /// Returns the value of the string argument of the first field.
+    fn string_argument(string: &str) -> String {
+        let source = format!("{{ foo(arg: {string}) }}");
+        let doc = parse_operation_document(&source, 0).unwrap();
+        let ExecutableDefinitionExt::OperationDefinition(op) = &doc.definitions[0] else {
+            panic!("expected an operation");
+        };
+        let Selection::Field(field) = &op.selection_set.selections[0] else {
+            panic!("expected a field");
+        };
+        let Value::StringValue(value) = &field.arguments.as_ref().unwrap().arguments[0].1 else {
+            panic!("expected a string");
+        };
+        value.value.clone()
+    }
+
+    /// Returns the message and the text at the position of the parse error.
+    fn error(source: &str) -> (String, &str) {
+        let err: PositionedError = parse_operation_document(source, 0).unwrap_err().into();
+        let span = err.position().unwrap().span();
+        (err.into_inner().to_string(), &source[span])
+    }
+
+    #[test]
+    fn unicode_escapes() {
+        assert_eq!(string_argument(r#""\u00e9\u{1F600}\u{000041}""#), "é😀A");
+        // a surrogate pair denotes one character
+        assert_eq!(string_argument(r#""a\uD83D\uDE00b""#), "a😀b");
+        assert_eq!(string_argument(r#""\ud83d\ude00""#), "😀");
+        // an escaped backslash followed by `u`
+        assert_eq!(string_argument(r#""\\uD800""#), r"\uD800");
+        // escape sequences are not interpreted outside of normal string values
+        assert_eq!(string_argument(r#""""\uD800""""#), r"\uD800");
+        assert!(parse_operation_document("# \\uD800\n{ foo }", 0).is_ok());
+    }
+
+    #[test]
+    fn invalid_unicode_escapes() {
+        // lone surrogates
+        assert_eq!(
+            error(r#"{ foo(arg: "a\uD800b") }"#),
+            (
+                "Parse error: Invalid Unicode escape sequence '\\uD800'".into(),
+                r"\uD800"
+            )
+        );
+        assert_eq!(error(r#"{ foo(arg: "\uDE00") }"#).1, r"\uDE00");
+        assert_eq!(error(r#"{ foo(arg: "\uD83D\u0041") }"#).1, r"\uD83D");
+        assert_eq!(error(r#"{ foo(arg: "\uD83D\u{DE00}") }"#).1, r"\uD83D");
+        // the braced form does not form surrogate pairs
+        assert_eq!(error(r#"{ foo(arg: "\u{D83D}\u{DE00}") }"#).1, r"\u{D83D}");
+        // out of range
+        assert_eq!(error(r#"{ foo(arg: "\u{110000}") }"#).1, r"\u{110000}");
+        assert_eq!(
+            error(r#"{ foo(arg: "\u{FFFFFFFFFFFF}") }"#).1,
+            r"\u{FFFFFFFFFFFF}"
+        );
+        // in type system documents too
+        let source = r#"type Query { foo(arg: String = "\uD800"): String }"#;
+        let err: PositionedError = parse_type_system_document(source, 0).unwrap_err().into();
+        assert_eq!(&source[err.position().unwrap().span()], r"\uD800");
+    }
+}
