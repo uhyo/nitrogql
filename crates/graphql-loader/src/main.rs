@@ -55,7 +55,8 @@ pub unsafe extern "C" fn free_string(ptr: *mut u8, len_bytes: usize) {
     let _ = unsafe { String::from_raw_parts(ptr, 0, len_bytes) };
 }
 
-/// Loads config from given source. Returns true if successful
+/// Loads config from given source. Returns true if successful.
+/// Otherwise, the error message is stored in `RESULT` and the previous config is kept.
 #[unsafe(no_mangle)]
 pub extern "C" fn load_config(config_file_ptr: *const u8, config_file_len: usize) -> bool {
     let config_file = read_str_ptr(config_file_ptr, config_file_len);
@@ -201,12 +202,14 @@ pub extern "C" fn get_log() {
 }
 
 fn load_config_impl(config_file: &str) -> bool {
-    let config = nitrogql_config_file::parse_config(config_file);
-    match config {
-        None => false,
-        Some(config) => {
+    match nitrogql_config_file::parse_config(config_file) {
+        Ok(config) => {
             CONFIG.with(|cell| cell.replace(config));
             true
+        }
+        Err(err) => {
+            RESULT.with(|cell| cell.replace(Some(format!("Invalid config file: {err}"))));
+            false
         }
     }
 }
