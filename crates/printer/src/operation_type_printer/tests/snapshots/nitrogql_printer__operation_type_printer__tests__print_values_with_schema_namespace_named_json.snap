@@ -1,0 +1,18 @@
+---
+source: crates/printer/src/operation_type_printer/tests/mod.rs
+expression: result
+---
+import type { TypedDocumentNode } from "@graphql-typed-document-node/core";
+import type * as JSON from "";
+
+type Result = {
+  me: {
+    id: JSON.__OperationOutput.ID;
+  };
+};
+
+type Variables = {};
+
+const Query: TypedDocumentNode<Result, Variables> = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","variableDefinitions":[],"directives":[],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"me"},"arguments":[],"directives":[],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"},"arguments":[],"directives":[]}]}}]}}]} as unknown as TypedDocumentNode<Result, Variables>;
+
+export { Query as default };
