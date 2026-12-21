@@ -6,7 +6,6 @@ import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import webpack from "webpack";
-import graphQLLoader from "../lib/index.mjs";
 
 const loaderPath = fileURLToPath(new URL("../lib/index.cjs", import.meta.url));
 
@@ -28,6 +27,8 @@ WebAssembly.instantiate = async (...args) => {
 after(() => {
   WebAssembly.instantiate = originalInstantiate;
 });
+// imported after the above, which observes the creation of the loader
+const { default: graphQLLoader } = await import("../lib/index.mjs");
 
 /**
  * Returns the number of tasks left in given instance.
