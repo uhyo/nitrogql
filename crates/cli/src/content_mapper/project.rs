@@ -9,7 +9,7 @@ use std::{
 use graphql_type_system::Schema;
 use log::{debug, info};
 use nitrogql_ast::{TypeSystemDocument, base::Pos};
-use nitrogql_config_file::{Config, NodeSession, load_config};
+use nitrogql_config_file::{Config, ConfigFileError, NodeSession, load_config};
 use nitrogql_error::PositionedError;
 use nitrogql_plugin::Plugin;
 use nitrogql_semantics::ast_to_type_system;
@@ -162,15 +162,21 @@ impl Project {
         // and loaded again by a new one when the project is reopened.
         let session = NodeSession::begin();
         // The project is rooted at the directory of the config file if it is found.
-        let (config_path, root_dir, config, sources) =
-            match find_config(ts_config_file, &ts_config_dir, options).await {
-                Ok((config_path, config)) => {
-                    let root_dir = normalize_path(config_path.parent().unwrap_or(Path::new("")));
-                    let sources = load_sources(&root_dir, &config).await;
-                    (Some(config_path), root_dir, config, sources)
-                }
-                Err(errors) => (None, ts_config_dir, Config::default(), Err(errors)),
-            };
+        let (config_path, config) = find_config(ts_config_file, &ts_config_dir, options).await;
+        let root_dir = match config_path {
+            Some(ref config_path) => normalize_path(config_path.parent().unwrap_or(Path::new(""))),
+            None => ts_config_dir,
+        };
+        let (config, config_error, sources) = match config {
+            Ok(config) => {
+                let sources = load_sources(&root_dir, &config).await;
+                (config, None, sources)
+            }
+            Err(error) => {
+                let message = error.inner().to_string();
+                (Config::default(), Some(message), Err(vec![error]))
+            }
+        };
         drop(session);
 
         let files = match sources {
@@ -190,6 +196,7 @@ impl Project {
         let (watched_files, config_identity) = watched_files_and_identity(
             &config,
             config_path.as_deref(),
+            config_error.as_deref(),
             &files.borrow_dependent().file_store,
         );
 
@@ -262,20 +269,33 @@ impl Project {
 
 /// Finds and loads the nitrogql config file for given tsconfig.json.
 /// Returns the normalized path of the config file and its contents.
+/// The path is also returned if the config file was read but is invalid,
+/// so that the project is reloaded when it is corrected.
 async fn find_config(
     ts_config_file: &Path,
     ts_config_dir: &Path,
     options: &MapperOptions,
-) -> Result<(PathBuf, Config), Vec<PositionedError>> {
+) -> (Option<PathBuf>, Result<Config, PositionedError>) {
     if ts_config_file.as_os_str().is_empty() {
-        return Err(vec![ProjectError::NoTsConfig.into()]);
+        return (None, Err(ProjectError::NoTsConfig.into()));
     }
-    let (config_path, config) = load_config(ts_config_dir, options.config_file.as_deref())
-        .await
-        .map_err(|err| vec![err.into()])?
-        .ok_or_else(|| vec![ProjectError::ConfigNotFound(ts_config_dir.to_owned()).into()])?;
-    info!("Loaded config file from {}", config_path.display());
-    Ok((normalize_path(&config_path), config))
+    match load_config(ts_config_dir, options.config_file.as_deref()).await {
+        Ok(Some((config_path, config))) => {
+            info!("Loaded config file from {}", config_path.display());
+            (Some(normalize_path(&config_path)), Ok(config))
+        }
+        Ok(None) => (
+            None,
+            Err(ProjectError::ConfigNotFound(ts_config_dir.to_owned()).into()),
+        ),
+        Err(error) => {
+            let config_path = match error {
+                ConfigFileError::Validation { ref path, .. } => Some(normalize_path(path)),
+                _ => None,
+            };
+            (config_path, Err(error.into()))
+        }
+    }
 }
 
 /// Loads plugins and reads schema files specified in the config.
@@ -303,11 +323,13 @@ async fn load_sources(
 /// paths of the config file and schema files, contents of schema files, and schema additions of plugins.
 /// The config file is represented by the parsed config rather than its text, so it is not read again,
 /// and changes that do not affect the config (e.g. comments) keep the identity.
+/// If the config could not be loaded, the error is included instead, as it is reported for every file.
 /// Additions are included because they can depend on type extensions of JavaScript schemas,
 /// which are not part of the printed schema.
 fn watched_files_and_identity(
     config: &Config,
     config_path: Option<&Path>,
+    config_error: Option<&str>,
     files: &FileStore,
 ) -> (Vec<PathBuf>, String) {
     // Contents are borrowed from the file store. The config file has none, as its config is hashed instead.
@@ -321,6 +343,10 @@ fn watched_files_and_identity(
 
     let mut hasher = Fnv1a::new();
     config.hash(&mut hasher);
+    if let Some(config_error) = config_error {
+        hasher.write(config_error.as_bytes());
+        hasher.write(&[0]);
+    }
     for (path, content) in watched.iter() {
         hasher.write(path.to_string_lossy().as_bytes());
         hasher.write(&[0]);

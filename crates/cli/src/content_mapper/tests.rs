@@ -304,6 +304,48 @@ fn schema_not_specified() {
 }
 
 #[test]
+fn invalid_config() {
+    let mut files = default_files();
+    files[1] = ("config/nitrogql.yaml", "schema: [\n");
+    let root = setup("invalid_config", &files);
+    let options = MapperOptions {
+        config_file: Some("./config/nitrogql.yaml".into()),
+    };
+    let open = |previous| {
+        block_on(Project::open(
+            &root.join("tsconfig.json"),
+            &options,
+            previous,
+        ))
+    };
+    let project = open(None);
+    let result = transform_file(&project, &root, "app/operation.graphql");
+    assert_eq!(result.diagnostics.len(), 1);
+    let message = &result.diagnostics[0].message_text;
+    assert!(message.contains("Cannot load config file"), "{message}");
+    // The config file is watched, so that the project is reloaded when it is corrected.
+    assert_eq!(project.root_dir, root.join("config"));
+    assert_eq!(watched_files(&project, &root), vec!["config/nitrogql.yaml"]);
+
+    // The error is reported for every file, so another error changes the identity.
+    let identity = project.config_identity.clone();
+    fs::write(root.join("config/nitrogql.yaml"), "schema: 1\n").unwrap();
+    let project = open(Some(project));
+    assert!(project.schema().is_err());
+    assert_ne!(project.config_identity, identity);
+    assert_eq!(watched_files(&project, &root), vec!["config/nitrogql.yaml"]);
+
+    fs::write(
+        root.join("config/nitrogql.yaml"),
+        "schema: ../schema/*.graphql\ndocuments: ../app/**/*.graphql\n",
+    )
+    .unwrap();
+    let project = open(Some(project));
+    let result = transform_file(&project, &root, "app/operation.graphql");
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+}
+
+#[test]
 fn utf16_positions() {
     let root = setup("utf16_positions", &default_files());
     let project = open(&root);
