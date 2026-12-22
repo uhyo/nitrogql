@@ -120,6 +120,17 @@ it("fails when an imported file is removed", () => {
   expect(() => keyAndCode("default.yml")).toThrow();
 });
 
+it("still converts other files after a file with an undefined fragment", () => {
+  const o = options("default.yml");
+  const [key, code] = keyAndCode("default.yml");
+  const badSource = "query Bad {\n  ...Missing\n}\n";
+  const badPath = path.join(dir, "bad.graphql");
+  const message = "Fragment 'Missing' is not defined";
+  expect(() => t.getCacheKey(badSource, badPath, o)).toThrow(message);
+  expect(() => t.process(badSource, badPath, o)).toThrow(message);
+  expect(keyAndCode("default.yml")).toEqual([key, code]);
+});
+
 it("converts the same file with each config", () => {
   const [keyDefault, codeDefault] = keyAndCode("default.yml");
   const [keyNamed, codeNamed] = keyAndCode("named.yml");

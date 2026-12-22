@@ -40,6 +40,8 @@ function writeJestConfig(transformerConfig) {
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "nitrogql-jest-transform-"));
   writeJestConfig({});
+  // Node.js 22 does not load dump.test.js as ESM without this
+  writeFileSync(path.join(dir, "package.json"), `{ "type": "module" }`);
   writeFileSync(
     path.join(dir, "dump.test.js"),
     `

@@ -46,10 +46,14 @@ impl OperationPrinterVisitor for OperationJSPrinterVisitor {
         writer: &mut impl SourceMapWriter,
     ) -> Result<(), Self::Error> {
         let fragment = context.fragment;
-        // TODO: implementation is duplicated from operation_type_printer
-        if context.exported {
-            writer.write("export ");
+        if !context.exported {
+            // Fragments imported from other files are not exported from this module,
+            // and documents that use them already include their definitions.
+            // Their runtime values would be dead code, so we do not emit them.
+            return Ok(());
         }
+        // TODO: implementation is duplicated from operation_type_printer
+        writer.write("export ");
         writer.write("const ");
 
         writer.write_for(context.var_name, &fragment.name);
