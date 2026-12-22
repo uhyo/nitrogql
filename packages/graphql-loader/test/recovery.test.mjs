@@ -14,18 +14,17 @@ const loaderPath = fileURLToPath(new URL("../lib/index.cjs", import.meta.url));
  * @type {WebAssembly.Instance[]}
  */
 const instances = [];
-const originalInstantiate = WebAssembly.instantiate;
-WebAssembly.instantiate = async (...args) => {
-  const result = await originalInstantiate(...args);
-  const instance =
-    result instanceof WebAssembly.Instance ? result : result.instance;
-  if ("initiate_task" in instance.exports) {
-    instances.push(instance);
+const OriginalInstance = WebAssembly.Instance;
+WebAssembly.Instance = class extends OriginalInstance {
+  constructor(...args) {
+    super(...args);
+    if ("initiate_task" in this.exports) {
+      instances.push(this);
+    }
   }
-  return result;
 };
 after(() => {
-  WebAssembly.instantiate = originalInstantiate;
+  WebAssembly.Instance = OriginalInstance;
 });
 // imported after the above, which observes the creation of the loader
 const { default: graphQLLoader } = await import("../lib/index.mjs");
