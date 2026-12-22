@@ -8,6 +8,9 @@ pub enum ConfigFileError {
     IO(#[from] io::Error),
     #[error("Error loading config file: {0}")]
     Yaml(#[from] serde_yaml::Error),
-    #[error("Cannot load config file '{0}': validation error")]
-    Validation(PathBuf),
+    #[error("Cannot load config file '{}': {source}", path.display())]
+    Validation {
+        path: PathBuf,
+        source: serde_yaml::Error,
+    },
 }
