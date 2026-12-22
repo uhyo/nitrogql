@@ -107,6 +107,8 @@ describe("stdio command server", () => {
       server.stdin.write(JSON.stringify(message) + "\n");
     const run = async (command: string) => {
       send(command);
+      // Results start with an empty line.
+      expect((await lines.next()).value).toBe("");
       const { value } = await lines.next();
       return JSON.parse(value);
     };
@@ -133,7 +135,7 @@ describe("stdio command server", () => {
     server.stdin.end(
       JSON.stringify('console.log("hello"); export default 1;') + "\n",
     );
-    expect(await stdout).toBe('{"result":1}\n');
+    expect(await stdout).toBe('\n{"result":1}\n');
     expect(await stderr).toBe("hello\n");
   });
 });
