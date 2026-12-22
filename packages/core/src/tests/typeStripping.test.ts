@@ -133,10 +133,17 @@ describe("stdio command server", () => {
     try {
       const lines = readline.createInterface({ input: server.stdout });
       server.stdin.write(JSON.stringify(command) + "\n");
-      const [line] = await once(lines, "line");
+      const exit = once(server, "exit");
       server.stdin.end();
-      await once(server, "exit");
-      return JSON.parse(line);
+      let result: unknown;
+      for await (const line of lines) {
+        // Results start with an empty line.
+        if (line !== "") {
+          result = JSON.parse(line);
+        }
+      }
+      await exit;
+      return result;
     } finally {
       server.kill();
     }

@@ -152,9 +152,19 @@ mod native {
                 None => server.insert(Server::start()?),
             };
             server.send(&json!(code))?;
-            let mut result = String::new();
-            server.stdout.read_line(&mut result)?;
-            let result: RunNodeResult = serde_json::from_str(&result)?;
+            let result: RunNodeResult = loop {
+                let mut line = String::new();
+                if server.stdout.read_line(&mut line)? == 0 {
+                    return Err(io::Error::other("Node.js exited unexpectedly"));
+                }
+                match serde_json::from_str(&line) {
+                    Ok(result) => break result,
+                    // Results start with an empty line.
+                    Err(_) if line.trim().is_empty() => {}
+                    // Processes started by the code may print to stdout.
+                    Err(_) => eprint!("{line}"),
+                }
+            };
             match result {
                 RunNodeResult::Result { result } => Ok(serde_json::to_string(&result)?),
                 RunNodeResult::Error { error } => {

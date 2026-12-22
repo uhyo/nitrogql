@@ -36,11 +36,13 @@ for await (const line of rl) {
     console.error("Input must be a JSON string");
     continue;
   }
+  // Processes started by the command may print to stdout without a newline at
+  // the end, so results start with one.
   try {
     const result = await client.run(message);
-    stdout.write(JSON.stringify({ result: result ?? null }) + "\n");
+    stdout.write("\n" + JSON.stringify({ result: result ?? null }) + "\n");
   } catch (error) {
-    stdout.write(JSON.stringify({ error: String(error) }) + "\n");
+    stdout.write("\n" + JSON.stringify({ error: String(error) }) + "\n");
   }
 }
 
