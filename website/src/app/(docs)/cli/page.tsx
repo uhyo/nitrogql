@@ -152,11 +152,11 @@ export default function CLIUsage() {
 
         <h3 id="native-binary">Native binary</h3>
         <p>
-          On macOS (arm64, x64), Linux with glibc (arm64, x64) and Windows
-          (x64), the CLI runs as a native binary, which is installed as an
-          optional dependency of <code>@nitrogql/cli</code>. On other platforms,
-          or if the optional dependency is not installed, the CLI runs as a
-          WebAssembly module, which does the same but is slower.
+          On macOS, Linux and Windows (arm64 and x64), the CLI runs as a native
+          binary, which is installed as an optional dependency of{" "}
+          <code>@nitrogql/cli</code>. On other platforms, or if the optional
+          dependency is not installed, the CLI runs as a WebAssembly module,
+          which does the same but is slower.
         </p>
         <p>
           Set the <code>NITROGQL_DISABLE_NATIVE</code> environment variable to{" "}

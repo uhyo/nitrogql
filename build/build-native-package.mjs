@@ -40,7 +40,6 @@ const packageJson = {
   files: [binaryName],
   os: [platform],
   cpu: [arch],
-  ...(platform === "linux" && { libc: ["glibc"] }),
 };
 
 const packageDir = join(outDir, `cli-${target}`);

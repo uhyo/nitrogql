@@ -73,17 +73,12 @@ export async function runNative(args, extraEnv) {
     });
     [status, signal] = await once(child, "exit");
   } catch {
-    // The binary did not start, e.g. because it is for glibc but the system uses musl.
+    // The binary did not start.
     return;
   } finally {
     for (const signal of signals) {
       process.off(signal, forwardSignal);
     }
-  }
-  if (status === 127) {
-    // nitrogql does not use this status. NixOS has a stub in place of the
-    // dynamic linker, which exits with this.
-    return;
   }
   if (signal) {
     process.kill(process.pid, signal);

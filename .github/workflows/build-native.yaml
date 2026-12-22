@@ -18,8 +18,8 @@ jobs:
     strategy:
       matrix:
         # Each target is built on its own platform, so that the binary can be run.
-        # Linux binaries are built in containers with an old glibc, because they
-        # need at least the glibc they are built with. Node.js 22 needs 2.28, too.
+        # Linux binaries are linked statically with musl, so that they run on any
+        # distribution.
         include:
           - target: darwin-arm64
             runner: macos-latest
@@ -27,44 +27,53 @@ jobs:
             runner: macos-15-intel
           - target: linux-arm64
             runner: ubuntu-24.04-arm
-            container: quay.io/pypa/manylinux_2_28_aarch64
+            rust-target: aarch64-unknown-linux-musl
           - target: linux-x64
             runner: ubuntu-latest
-            container: quay.io/pypa/manylinux_2_28_x86_64
+            rust-target: x86_64-unknown-linux-musl
+          # Do not require the Visual C++ runtime to be installed.
+          - target: win32-arm64
+            runner: windows-11-arm
+            rustflags: -C target-feature=+crt-static
           - target: win32-x64
             runner: windows-latest
-            # Do not require the Visual C++ runtime to be installed.
             rustflags: -C target-feature=+crt-static
     runs-on: ${{ matrix.runner }}
-    container: ${{ matrix.container }}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - name: install rustup
-        if: matrix.container
+      - name: install musl
+        if: runner.os == 'Linux'
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup target add ${{ matrix.rust-target }}
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: build
-        run: cargo build --release -p nitrogql-cli
+        run: cargo build --release -p nitrogql-cli ${{ matrix.rust-target && format('--target {0}', matrix.rust-target) }}
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
           CARGO_PROFILE_RELEASE_STRIP: symbols
           CARGO_PROFILE_RELEASE_LTO: fat
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
       - name: make package
-        run: node build/build-native-package.mjs target/release/nitrogql-cli${{ runner.os == 'Windows' && '.exe' || '' }} target/npm
+        run: node build/build-native-package.mjs target/${{ matrix.rust-target }}/release/nitrogql-cli${{ runner.os == 'Windows' && '.exe' || '' }} target/npm
       - name: run the binary
         run: |
           test -d target/npm/cli-${{ matrix.target }}
           cd sample_gql
           ../target/npm/cli-${{ matrix.target }}/nitrogql check
+      - name: run the binary on other distributions
+        if: runner.os == 'Linux'
+        run: |
+          for image in alpine:3 debian:11; do
+            docker run --rm -v "$PWD:/work:ro" -w /work/sample_gql "$image" ../target/npm/cli-${{ matrix.target }}/nitrogql check
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.target }}

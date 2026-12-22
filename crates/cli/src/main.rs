@@ -57,6 +57,11 @@ mod schema_loader;
 #[cfg(test)]
 mod tests;
 
+/// The allocator of musl makes the CLI about 1.5 times slower than on glibc.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[derive(Parser, Debug)]
 struct Args {
     #[arg(long, short = 'c')]
