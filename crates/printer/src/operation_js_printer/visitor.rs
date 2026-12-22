@@ -35,7 +35,7 @@ impl OperationPrinterVisitor for OperationJSPrinterVisitor {
             &operation.name_pos(),
         );
         writer.write(" = ");
-        print_operation_runtime(writer, operation, context.fragments);
+        print_operation_runtime(writer, operation, context.fragments, context.json_shadowed);
         writer.write(";\n\n");
         Ok(())
     }
@@ -46,15 +46,19 @@ impl OperationPrinterVisitor for OperationJSPrinterVisitor {
         writer: &mut impl SourceMapWriter,
     ) -> Result<(), Self::Error> {
         let fragment = context.fragment;
-        // TODO: implementation is duplicated from operation_type_printer
-        if context.exported {
-            writer.write("export ");
+        if !context.exported {
+            // Fragments imported from other files are not exported from this module,
+            // and documents that use them already include their definitions.
+            // Their runtime values would be dead code, so we do not emit them.
+            return Ok(());
         }
+        // TODO: implementation is duplicated from operation_type_printer
+        writer.write("export ");
         writer.write("const ");
 
         writer.write_for(context.var_name, &fragment.name);
         writer.write(" = ");
-        print_fragment_runtime(writer, fragment, context.fragments);
+        print_fragment_runtime(writer, fragment, context.fragments, context.json_shadowed);
         writer.write(";\n\n");
         Ok(())
     }
