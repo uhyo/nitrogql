@@ -184,6 +184,21 @@ fn print_empty_list_and_object_values() {
     assert_snapshot!(print_js(&document));
 }
 
+#[test]
+fn print_query_with_variable_directives() {
+    let document = parse(
+        r#"
+        query MyQuery($id: ID! @foo, $name: String = "a" @bar(baz: 1)) {
+            user(id: $id, name: $name) {
+                id
+            }
+        }
+    "#,
+    );
+
+    assert_snapshot!(print_js(&document));
+}
+
 fn parse(str: &str) -> OperationDocument<'_> {
     let doc = parse_operation_document(str, 0).unwrap();
     let (document, _) = resolve_operation_extensions(doc).unwrap();

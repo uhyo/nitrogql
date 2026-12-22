@@ -114,6 +114,7 @@ impl JsonPrintable for VariableDefinition<'_> {
         if let Some(ref value) = self.default_value {
             value.print_json(&mut writer.object("defaultValue"));
         }
+        write_directives(&self.directives, writer);
     }
 }
 
