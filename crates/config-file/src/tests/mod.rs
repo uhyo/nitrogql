@@ -167,3 +167,21 @@ extensions:
         Some("@generated/schema".to_owned())
     );
 }
+
+#[test]
+fn parse_invalid_config() {
+    // not valid YAML
+    assert!(parse_config("schema: [").is_err());
+    // not a mapping
+    assert!(parse_config("- schema.graphql").is_err());
+    // fields of unexpected types
+    assert!(parse_config("schema: 1").is_err());
+    let config = r#"
+extensions:
+  nitrogql:
+    generate:
+      mode: unknown-mode
+"#;
+    let err = parse_config(config).unwrap_err();
+    assert!(err.to_string().contains("unknown-mode"), "{err}");
+}

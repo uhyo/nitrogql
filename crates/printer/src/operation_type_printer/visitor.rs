@@ -117,6 +117,13 @@ impl<'a, T: OperationTypeSource> OperationTypePrinterVisitor<'a, T> {
     pub fn into_types(self) -> T {
         self.types
     }
+
+    /// Whether the global `JSON` object is shadowed in the printed module,
+    /// either by a printed variable or by the namespace import of schema types.
+    fn json_shadowed(&self, variable_shadows_json: bool) -> bool {
+        variable_shadows_json
+            || (self.types.uses_schema_types() && self.options.schema_root_namespace == "JSON")
+    }
 }
 
 impl<T: OperationTypeSource> OperationPrinterVisitor for OperationTypePrinterVisitor<'_, T> {
@@ -239,7 +246,12 @@ impl<T: OperationTypeSource> OperationPrinterVisitor for OperationTypePrinterVis
             return Ok(());
         }
         writer.write("> = ");
-        print_operation_runtime(writer, operation, context.fragments);
+        print_operation_runtime(
+            writer,
+            operation,
+            context.fragments,
+            self.json_shadowed(context.json_shadowed),
+        );
         // Use the `as unknown as` technique to avoid the type system complaining about
         // the type of the JSON object not matching the type of the TypedDocumentNode
         // (because of the use of enums in the TypedDocumentNode type)
@@ -307,7 +319,12 @@ impl<T: OperationTypeSource> OperationPrinterVisitor for OperationTypePrinterVis
             return Ok(());
         }
         writer.write(" = ");
-        print_fragment_runtime(writer, fragment, context.fragments);
+        print_fragment_runtime(
+            writer,
+            fragment,
+            context.fragments,
+            self.json_shadowed(context.json_shadowed),
+        );
         writer.write(" as unknown as TypedDocumentNode<");
         writer.write_for(&fragment_type_name, &fragment.name);
         writer.write(", never>;\n\n");

@@ -29,11 +29,17 @@ export class Task {
    */
   loadConfig(configString: string) {
     const configFilePathString = this.#bin.alloc.allocString(configString);
-    this.#bin.exports.load_config(
-      configFilePathString.ptr,
-      configFilePathString.size,
-    );
-    configFilePathString.free();
+    try {
+      const result = this.#bin.exports.load_config(
+        configFilePathString.ptr,
+        configFilePathString.size,
+      );
+      if (!result) {
+        throw new WasmError("graphql-loader failed to load config", this.#bin);
+      }
+    } finally {
+      configFilePathString.free();
+    }
   }
 
   /**

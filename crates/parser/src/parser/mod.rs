@@ -4,7 +4,9 @@ use pest::Parser;
 use pest_derive::Parser;
 use thiserror::Error;
 
-use self::builder::{build_operation_document, build_type_system_or_extension_document};
+use self::builder::{
+    build_operation_document, build_type_system_or_extension_document, check_escape_sequences,
+};
 
 mod builder;
 
@@ -79,6 +81,7 @@ pub fn parse_operation_document(
 ) -> Result<OperationDocumentExt<'_>, ParseError> {
     let res = RawParser::parse(Rule::ExecutableDocument, document)
         .map_err(|error| ParseError::from_pest(error, document, file))?;
+    check_escape_sequences(&res, document, file)?;
 
     Ok(build_operation_document(res, file))
 }
@@ -91,6 +94,7 @@ pub fn parse_type_system_document(
 ) -> Result<TypeSystemOrExtensionDocument<'_>, ParseError> {
     let res = RawParser::parse(Rule::TypeSystemExtensionDocument, document)
         .map_err(|error| ParseError::from_pest(error, document, file))?;
+    check_escape_sequences(&res, document, file)?;
 
     Ok(build_type_system_or_extension_document(res, file))
 }

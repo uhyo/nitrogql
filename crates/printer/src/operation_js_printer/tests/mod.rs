@@ -185,6 +185,44 @@ fn print_empty_list_and_object_values() {
 }
 
 #[test]
+fn print_query_with_special_characters_in_strings() {
+    let document = parse(
+        r#"
+        query MyQuery {
+            user(name: "it's a \"quoted\" \\ string \u00e9 </script> \u2028") {
+                id
+                bio(format: "line 1\nline 2 / \t")
+            }
+        }
+    "#,
+    );
+
+    assert_snapshot!(print_js(&document));
+}
+
+#[test]
+fn print_fragment_named_json() {
+    // `const JSON` would shadow the global `JSON`, so values are printed as object literals.
+    let document = parse(
+        r#"
+        query MyQuery {
+            user {
+                ...JSON
+            }
+        }
+
+        fragment JSON on User {
+            id
+        }
+    "#,
+    );
+
+    let js = print_js(&document);
+    assert!(!js.contains("JSON.parse"));
+    assert_snapshot!(js);
+}
+
+#[test]
 fn print_query_with_variable_directives() {
     let document = parse(
         r#"
