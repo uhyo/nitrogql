@@ -66,6 +66,9 @@ jobs:
         run: ./build/build-rust.sh
       - name: build node
         run: ./build/build-node.sh
+      # these need the wasm module, so they cannot run in unit-test-js
+      - name: run tests of loader packages
+        run: npm run todo:test -w @nitrogql/jest-transform -w @nitrogql/graphql-loader -w @nitrogql/rollup-plugin
       - name: run e2e tests
         run: npm run e2e-test --workspace ./e2e-tests
       - name: run content mapper e2e tests (native)
