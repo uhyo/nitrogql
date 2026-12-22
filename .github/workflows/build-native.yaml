@@ -76,6 +76,8 @@ jobs:
           docker run --rm -v "$PWD:/work" -w /work \
             -e CARGO_PROFILE_RELEASE_STRIP -e CARGO_PROFILE_RELEASE_LTO -e CARGO_PROFILE_RELEASE_CODEGEN_UNITS \
             "${{ matrix.build-image }}" sh build/build-native-in-container.sh
+          # the container runs as root
+          sudo chown -R "$USER" target
       - name: make package
         run: node build/build-native-package.mjs target/release target/npm ${{ endsWith(matrix.target, '-musl') && '--musl' || '' }}
       - name: run the addon
