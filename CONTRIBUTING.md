@@ -49,3 +49,16 @@ We have a small set of scripts for building the Node.js integration.
 2. `./build/build-node.sh` to copy the WASM file into the Node.js packages.
 
 For a production build, you need to have `wasm-opt` and `wasm-snip` installed.
+
+### Native binaries of the CLI
+
+`@nitrogql/cli` runs a native binary if the package for the current platform (e.g. `@nitrogql/cli-linux-x64`) is installed, and the WASM file otherwise. These packages are not in the repository. They are made by `./build/build-native-package.mjs`, and `publish.yaml` adds them to `optionalDependencies` of `@nitrogql/cli`.
+
+To run your native build through `@nitrogql/cli`, put the package for your platform into `node_modules`:
+
+```sh
+cargo build -p nitrogql-cli
+./build/build-native-package.mjs target/debug/nitrogql-cli node_modules/@nitrogql
+```
+
+Remove `node_modules/@nitrogql/cli-*` to go back to the WASM file.

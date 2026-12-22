@@ -5,7 +5,14 @@
 
 import { env, cwd, platform, stdin, stdout, exit } from "node:process";
 import { parse, resolve } from "node:path";
-import { runWasm } from "../lib/run-wasm.mjs";
+import { runNative } from "../lib/run-native.mjs";
+
+const colorEnv = { CLICOLOR_FORCE: "0", NO_COLOR: "1" };
+
+runNative(["content-mapper"], colorEnv);
+
+// Loaded only when needed, as it takes time.
+const { runWasm } = await import("../lib/run-wasm.mjs");
 
 const CWD = cwd();
 // Project files can be anywhere, so the whole file system is exposed by default.
@@ -33,8 +40,7 @@ await runWasm({
   args: ["nitrogql", "content-mapper"],
   env: {
     ...env,
-    CLICOLOR_FORCE: "0",
-    NO_COLOR: "1",
+    ...colorEnv,
     CWD,
   },
   preopens,

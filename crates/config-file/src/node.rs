@@ -55,6 +55,7 @@ pub fn stop_node() {
 mod native {
     use std::{
         cell::{Cell, RefCell},
+        env,
         io::{self, BufRead, BufReader, Write},
         process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     };
@@ -80,11 +81,15 @@ mod native {
         /// It runs code in a worker thread and decides how to run TypeScript files
         /// (Node.js' type stripping or @nitrogql/esbuild-register), just like the wasm build.
         fn start() -> io::Result<Self> {
-            let mut child = Command::new("node")
+            // Set by the npm package, which knows where they are.
+            let node = env::var_os("NITROGQL_NODE").unwrap_or_else(|| "node".into());
+            let command_server = env::var("NITROGQL_COMMAND_SERVER")
+                .unwrap_or_else(|_| "@nitrogql/core/commandStdioServer.js".to_owned());
+            let mut child = Command::new(node)
                 .arg("--no-warnings")
                 .arg("--input-type=module")
                 .arg("--eval")
-                .arg("import \"@nitrogql/core/commandStdioServer.js\";")
+                .arg(format!("import {};", json!(command_server)))
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::inherit())

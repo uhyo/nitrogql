@@ -5,12 +5,19 @@ on:
     types: [published]
 
 jobs:
+  build-native:
+    uses: ./.github/workflows/build-native.yaml
+    permissions:
+      contents: read
   publish:
+    needs: build-native
     runs-on: ubuntu-latest
     permissions:
       contents: read
       # Required for npm OIDC Trusted Publishing
       id-token: write
+    env:
+      NATIVE_PACKAGES: cli-darwin-arm64 cli-darwin-x64 cli-linux-arm64 cli-linux-x64 cli-win32-x64
     steps:
       - uses: actions/checkout@v7
       - name: install rustup
@@ -34,13 +41,28 @@ jobs:
         run: ./build/build-node.sh
         env:
           OPTIMIZE: "1"
+      - name: download native packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: cli-*
+          path: packages
+          merge-multiple: true
+      - name: add native packages to optionalDependencies of the CLI
+        run: |
+          for package in $NATIVE_PACKAGES; do
+            # artifacts do not keep permissions
+            chmod +x "packages/$package"/nitrogql*
+            name=$(node -p "require('./packages/$package/package.json').name")
+            version=$(node -p "require('./packages/$package/package.json').version")
+            (cd packages/cli && npm pkg set "optionalDependencies.$name=$version")
+          done
       - name: update npm
         # npm >= 11.5.1 is required for OIDC Trusted Publishing
         run: npm install -g npm@latest
       - name: publish to npm
         run: |
           # Packages are published in dependency order.
-          for package in esbuild-register core loader-core wasi-preview1 cli graphql-loader rollup-plugin jest-transform; do
+          for package in $NATIVE_PACKAGES esbuild-register core loader-core wasi-preview1 cli graphql-loader rollup-plugin jest-transform; do
             echo "::group::publish to npm ($package)"
             pushd "packages/$package"
             name=$(node -p "require('./package.json').name")
