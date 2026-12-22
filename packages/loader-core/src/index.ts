@@ -4,13 +4,32 @@ import { Task } from "./task.js";
 import { WASMBin, WasmError } from "./bin.js";
 
 /**
- * Initialize the loader binary.
+ * An instance of the loader.
  */
-export async function init() {
+export type Loader = ReturnType<typeof instantiate>;
+
+/**
+ * Compiles the loader binary without instantiating it.
+ * The returned function synchronously creates a new loader,
+ * which shares no state with the ones created before.
+ */
+export async function compile(): Promise<() => Loader> {
   const wasm = await WebAssembly.compile(
     await readFile(new URL("../wasm/graphql-loader.wasm", import.meta.url)),
   );
-  const instance = (await WebAssembly.instantiate(wasm)) as WASMInstance;
+  return () => instantiate(wasm);
+}
+
+/**
+ * Initialize the loader binary.
+ */
+export async function init(): Promise<Loader> {
+  const createLoader = await compile();
+  return createLoader();
+}
+
+function instantiate(wasm: WebAssembly.Module) {
+  const instance = new WebAssembly.Instance(wasm) as WASMInstance;
 
   const bin = new WASMBin(instance);
 

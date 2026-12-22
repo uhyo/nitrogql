@@ -7,7 +7,7 @@ import type {
   TransformOptions,
 } from "@jest/transform";
 import { executeConfigFileSync } from "@nitrogql/core";
-import { init } from "@nitrogql/loader-core";
+import { compile, type Loader } from "@nitrogql/loader-core";
 
 export type TransformerConfig = {
   /**
@@ -31,14 +31,24 @@ const packageVersion: string = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8"),
 ).version;
 
-type SharedLoader = {
-  initiateTask: Awaited<ReturnType<typeof init>>["initiateTask"];
-  getLog: Awaited<ReturnType<typeof init>>["getLog"];
+type LoaderState = {
+  loader: Loader;
   /**
    * Source of the config currently loaded into the loader.
    * `undefined` means the default config.
    */
   loadedConfigSource: string | undefined;
+};
+
+type SharedLoader = {
+  /**
+   * Returns the current loader, creating one if there is none.
+   */
+  get(): LoaderState;
+  /**
+   * Drops the current loader, so that the next `get` creates a new one.
+   */
+  discard(): void;
 };
 
 /**
@@ -49,13 +59,18 @@ type SharedLoader = {
  */
 let sharedLoader: Promise<SharedLoader> | undefined;
 
-function getLoader(): Promise<SharedLoader> {
-  sharedLoader ??= init().then(
-    ({ initiateTask, getLog }) => ({
-      initiateTask,
-      getLog,
-      loadedConfigSource: undefined,
-    }),
+function getSharedLoader(): Promise<SharedLoader> {
+  sharedLoader ??= compile().then(
+    (createLoader) => {
+      let state: LoaderState | undefined;
+      return {
+        get: () =>
+          (state ??= { loader: createLoader(), loadedConfigSource: undefined }),
+        discard: () => {
+          state = undefined;
+        },
+      };
+    },
     (error) => {
       sharedLoader = undefined;
       throw error;
@@ -68,8 +83,7 @@ const createTransformer: TransformerCreator<
   SyncTransformer<TransformerConfig>,
   TransformerConfig
 > = async (options) => {
-  const loaderPromise = getLoader();
-  const loader = await loaderPromise;
+  const shared = await getSharedLoader();
 
   const additionalTransformer = options?.additionalTransformer
     ? await loadTransformer(options.additionalTransformer)
@@ -97,16 +111,17 @@ const createTransformer: TransformerCreator<
     sourcePath: string,
     configSource: string | undefined,
   ): string {
-    let task: ReturnType<SharedLoader["initiateTask"]> | undefined;
+    const state = shared.get();
+    let task: ReturnType<Loader["initiateTask"]> | undefined;
     let broken = false;
     try {
-      task = loader.initiateTask(sourcePath, sourceText);
+      task = state.loader.initiateTask(sourcePath, sourceText);
       // The loader is shared, so the config may have been loaded
       // by a transformer with another config file.
-      if (configSource !== loader.loadedConfigSource) {
+      if (configSource !== state.loadedConfigSource) {
         // `{}` is the default config.
         task.loadConfig(configSource ?? "{}");
-        loader.loadedConfigSource = configSource;
+        state.loadedConfigSource = configSource;
       }
       while (true) {
         const status = task.status();
@@ -121,10 +136,10 @@ const createTransformer: TransformerCreator<
       return task.emit();
     } catch (error) {
       broken = isBrokenLoaderError(error);
-      if (broken && sharedLoader === loaderPromise) {
-        // Let the transformers of the next test files create a new loader,
-        // so that the failure does not spread to them.
-        sharedLoader = undefined;
+      if (broken) {
+        // Let the next conversion, by any transformer, use a new loader,
+        // so that the failure does not spread to other files.
+        shared.discard();
       }
       throw error;
     } finally {
@@ -135,7 +150,7 @@ const createTransformer: TransformerCreator<
         task?.free();
         // Discard the debug log (with NITROGQL_DEBUG), which would otherwise
         // accumulate in the shared loader.
-        loader.getLog();
+        state.loader.getLog();
       }
     }
   }

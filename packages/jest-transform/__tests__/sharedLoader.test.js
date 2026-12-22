@@ -68,18 +68,34 @@ it("uses the config of each transformer when the loader is shared", async () => 
 });
 
 it.each(["process", "getCacheKey"])(
-  "does not affect later transformers after the loader breaks in %s",
+  "does not affect other conversions after the loader breaks in %s",
   async (method) => {
+    const namedExport = path.join(dir, "named-export.yml");
     const broken = await transformer.createTransformer({});
+    const existing = await transformer.createTransformer({
+      configFile: namedExport,
+    });
+    // Load the config before the loader breaks,
+    // to see that it is loaded again into the new loader.
+    transform(existing, namedExport);
     // Deeply nested selections overflow the stack, which breaks the loader.
     const depth = 100_000;
     expect(() =>
       broken[method](
         `query A ${"{ a ".repeat(depth)}${"}".repeat(depth)}`,
         path.join(dir, "a.graphql"),
-        { transformerConfig: {}, configString: "" },
+        { transformerConfig: { configFile: namedExport }, configString: "" },
       ),
-    ).toThrow();
+    ).toThrow(RangeError);
+    // a transformer that existed before
+    expect(transform(existing, namedExport)).toMatch(
+      /^export const FooDocument = /m,
+    );
+    // the transformer that broke the loader
+    expect(transform(broken, undefined)).toMatch(
+      /^export { FooQuery as default };$/m,
+    );
+    // a transformer created later
     const next = await transformer.createTransformer({});
     expect(transform(next, undefined)).toMatch(
       /^export { FooQuery as default };$/m,
