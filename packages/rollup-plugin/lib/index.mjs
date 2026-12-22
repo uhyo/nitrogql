@@ -1,7 +1,7 @@
 // @ts-check
 
 import path from "node:path";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { executeConfigFileSync } from "@nitrogql/core";
 import { init } from "@nitrogql/loader-core";
 import { createFilter } from "@rollup/pluginutils";
@@ -9,7 +9,7 @@ import { createFilter } from "@rollup/pluginutils";
 /**
  * @typedef {{
  *   loader: Awaited<ReturnType<typeof init>>;
- *   lastLoadedConfigPath: string | undefined;
+ *   loadedConfigSource: string | undefined;
  * }} SharedLoader
  */
 
@@ -21,7 +21,7 @@ let sharedLoader = undefined;
 
 function getLoader() {
   sharedLoader ??= init().then(
-    (loader) => ({ loader, lastLoadedConfigPath: undefined }),
+    (loader) => ({ loader, loadedConfigSource: undefined }),
     (error) => {
       sharedLoader = undefined;
       throw error;
@@ -59,20 +59,16 @@ export default function NitrogqlRollupPlugin(options) {
         this.addWatchFile(configFilePath);
       }
 
+      const configSource = configFilePath
+        ? await readConfigSource(configFilePath)
+        : undefined;
+
       const loaderPromise = getLoader();
       const shared = await loaderPromise;
       /** @type {ReturnType<SharedLoader["loader"]["initiateTask"]> | undefined} */
       let task;
       try {
         task = shared.loader.initiateTask(id, source);
-
-        if (shared.lastLoadedConfigPath !== configFilePath && configFilePath) {
-          const configFileSource = configFileIsJS(configFilePath)
-            ? executeConfigFileSync(configFilePath)
-            : await readFile(configFilePath, "utf-8");
-          task.loadConfig(configFileSource);
-        }
-        shared.lastLoadedConfigPath = configFilePath;
 
         while (true) {
           const status = task.status();
@@ -92,6 +88,13 @@ export default function NitrogqlRollupPlugin(options) {
               break;
             }
             case "ready": {
+              // The config is shared by all tasks, and other tasks may have
+              // loaded another config while this task was waiting for files.
+              // Load the config right before emitting.
+              if (configSource !== shared.loadedConfigSource) {
+                task.loadConfig(configSource ?? "{}");
+                shared.loadedConfigSource = configSource;
+              }
               return task.emit();
             }
           }
@@ -134,4 +137,40 @@ function isBrokenLoaderError(error) {
     // the Rust code halfway and makes later calls trap
     error instanceof RangeError
   );
+}
+
+/**
+ * Sources of config files, keyed by path.
+ * Files are transformed concurrently, so this keeps the config file from
+ * being read (or executed) for every file. An entry is reused while
+ * the modification time and the size of the config file are unchanged; for a JS config,
+ * changes to files it imports are not detected until then.
+ * @type {Map<string, { version: string; source: Promise<string> }>}
+ */
+const configSourceCache = new Map();
+
+/**
+ * Reads the config file and returns its content (as JSON for JS config files).
+ * @param {string} configFilePath
+ * @returns {Promise<string>}
+ */
+async function readConfigSource(configFilePath) {
+  const { mtimeMs, size } = await stat(configFilePath);
+  const version = `${mtimeMs}:${size}`;
+  let cached = configSourceCache.get(configFilePath);
+  if (cached === undefined || cached.version !== version) {
+    const source = configFileIsJS(configFilePath)
+      ? Promise.resolve().then(() => executeConfigFileSync(configFilePath))
+      : readFile(configFilePath, "utf-8");
+    const entry = { version, source };
+    configSourceCache.set(configFilePath, entry);
+    // Do not keep a failure, so that the next build retries.
+    source.catch(() => {
+      if (configSourceCache.get(configFilePath) === entry) {
+        configSourceCache.delete(configFilePath);
+      }
+    });
+    cached = entry;
+  }
+  return cached.source;
 }

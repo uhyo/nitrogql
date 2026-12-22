@@ -22,9 +22,9 @@ struct NitrogqlConfigParser {
 }
 
 /// Parse config file from given string.
-/// Returns None if there is a validation error.
-pub fn parse_config(source: &str) -> Option<Config> {
-    let parsed: ConfigParser = serde_yaml::from_str(source).unwrap();
+/// Returns an error if the source is not valid YAML or does not have the expected shape.
+pub fn parse_config(source: &str) -> Result<Config, serde_yaml::Error> {
+    let parsed: ConfigParser = serde_yaml::from_str(source)?;
     let ConfigParser {
         schema,
         documents,
@@ -34,7 +34,7 @@ pub fn parse_config(source: &str) -> Option<Config> {
     let (plugins, generate) = nitrogql
         .map(|n| (n.plugins, n.generate.unwrap_or_default()))
         .unwrap_or_default();
-    Some(Config {
+    Ok(Config {
         schema: schema.map(|s| s.into_vec()).unwrap_or_default(),
         operations: documents.map(|s| s.into_vec()).unwrap_or_default(),
         plugins,
