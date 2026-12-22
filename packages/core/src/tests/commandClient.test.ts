@@ -88,7 +88,7 @@ const { getCommandClient } = await import(${JSON.stringify(
           new URL("command/commandClient.js", dist).href,
         )});
 const client = getCommandClient();
-await client.run('console.log("log"); console.error("error"); export default 1;');
+await client.run('for (let i = 0; i < 10000; i++) console.log("log"); console.error("error"); export default 1;');
 client.close();
 `,
       ],
@@ -96,6 +96,7 @@ client.close();
     );
     const [stdout, stderr] = [text(child.stdout), text(child.stderr)];
     expect(await stdout).toBe("");
-    expect(await stderr).toBe("log\nerror\n");
+    // Nothing is lost when the worker is terminated.
+    expect(await stderr).toBe("log\n".repeat(10000) + "error\n");
   });
 });

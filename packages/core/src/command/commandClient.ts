@@ -1,7 +1,7 @@
 import { Worker } from "node:worker_threads";
 import { once } from "node:events";
-import { writeSync } from "node:fs";
 import path from "node:path";
+import { writeToStderr } from "./stderr.js";
 import { typeScriptExecArgv } from "../typeStripping.js";
 
 export type CommandClient = {
@@ -42,7 +42,7 @@ export function getCommandClient(): CommandClient {
     const w = startWorker();
     workers.add(w);
     w.on("error", (error) => {
-      console.error(error);
+      writeToStderr(`${error instanceof Error ? error.stack : error}\n`);
     });
     w.once("exit", () => {
       workers.delete(w);
@@ -88,25 +88,17 @@ export function getCommandClient(): CommandClient {
 }
 
 function startWorker(): Worker {
-  const w = new Worker(new URL("./server.js", import.meta.url), {
+  return new Worker(new URL("./server.js", import.meta.url), {
     env: {
       ...process.env,
       DATA_URL_RESOLUTION_BASE: path.join(process.cwd(), "__entrypoint__"),
     },
     execArgv: ["--no-warnings", ...typeScriptExecArgv()],
+    // The worker writes to stderr by itself (see `server.ts`). Otherwise these
+    // would initialize `process.stdout` and `process.stderr` in this thread.
     stdout: true,
     stderr: true,
   });
-  // stdout is for output of nitrogql, and is the connection to TypeScript in
-  // the content mapper. Also, nitrogql writes to stdout and stderr by itself,
-  // which fails if they are pipes that `process.stdout` and `process.stderr`
-  // made non-blocking. So these are not used.
-  const writeToStderr = (chunk: Uint8Array) => {
-    writeSync(2, chunk);
-  };
-  w.stdout.on("data", writeToStderr);
-  w.stderr.on("data", writeToStderr);
-  return w;
 }
 
 async function runCommand(w: Worker, command: string): Promise<unknown> {
