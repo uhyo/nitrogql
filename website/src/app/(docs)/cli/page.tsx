@@ -150,28 +150,12 @@ export default function CLIUsage() {
   }
 }`}</Highlight>
 
-        <h3 id="native-binary">Native binary</h3>
+        <h3 id="supported-platforms">Supported platforms</h3>
         <p>
-          On macOS, Linux and Windows (arm64 and x64), the CLI runs as a native
-          binary, which is installed as an optional dependency of{" "}
-          <code>@nitrogql/cli</code>. On other platforms, or if the optional
-          dependency is not installed, the CLI runs as a WebAssembly module,
-          which does the same but is slower.
+          The CLI is a native binary, which is installed as an optional
+          dependency of <code>@nitrogql/cli</code>. It supports macOS, Linux and
+          Windows on arm64 and x64.
         </p>
-        <p>
-          Set the <code>NITROGQL_DISABLE_NATIVE</code> environment variable to{" "}
-          <code>1</code> to always use the WebAssembly module.
-        </p>
-
-        <h3 id="notes-on-file-system-access">Notes on file system access</h3>
-        <p>
-          This section applies only when the CLI runs as a WebAssembly module.
-          Due to the security nature of WASI, it cannot access files outside the
-          current directory by default. To allow access to files outside the
-          current directory, use a <code>NITROGQL_FS_SCOPE</code> environment
-          variable.
-        </p>
-        <Highlight language="bash">{`NITROGQL_FS_SCOPE=../ npx nitrogql check --config-file ../graphql.config.yaml`}</Highlight>
       </main>
     </Toc>
   );

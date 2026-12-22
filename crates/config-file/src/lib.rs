@@ -1,8 +1,6 @@
 mod config;
 #[cfg(feature = "fs")]
 mod error;
-#[cfg(all(feature = "execute_js", target_os = "wasi"))]
-mod execute;
 #[cfg(feature = "fs")]
 mod load_config;
 #[cfg(feature = "execute_js")]
@@ -17,8 +15,6 @@ mod type_target;
 pub use config::{Config, GenerateConfig, GenerateMode};
 #[cfg(feature = "fs")]
 pub use error::ConfigFileError;
-#[cfg(all(feature = "execute_js", target_os = "wasi"))]
-pub use execute::execute_js;
 #[cfg(feature = "fs")]
 pub use load_config::load_config;
 #[cfg(feature = "execute_js")]

@@ -14,7 +14,7 @@ fi
 
 (
   cd crates/cli
-  cargo rustc --target wasm32-wasip1 $RUSTC_FLAGS
+  cargo rustc $RUSTC_FLAGS
 )
 
 (
@@ -24,22 +24,11 @@ fi
 
 if [ -n "${OPTIMIZE+x}" ]; then
   (
-    cd target/wasm32-wasip1/$TARGET_DIR
-    wasm-opt nitrogql-cli.wasm -Oz -o nitrogql-cli.opt.wasm.tmp
-    wasm-snip nitrogql-cli.opt.wasm.tmp > nitrogql-cli.opt.wasm
-  )
-
-  (
     cd target/wasm32-unknown-unknown/release
     wasm-opt graphql-loader.wasm -Oz -o graphql-loader.opt.wasm.tmp
     wasm-snip graphql-loader.opt.wasm.tmp > graphql-loader.opt.wasm
   )
 else
-  (
-    cd target/wasm32-wasip1/$TARGET_DIR
-    cp nitrogql-cli.wasm nitrogql-cli.opt.wasm
-  )
-
   (
     cd target/wasm32-unknown-unknown/$TARGET_DIR
     cp graphql-loader.wasm graphql-loader.opt.wasm

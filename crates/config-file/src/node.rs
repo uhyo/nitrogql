@@ -9,9 +9,6 @@ pub struct NodeSession(());
 
 impl NodeSession {
     pub fn begin() -> Self {
-        #[cfg(target_os = "wasi")]
-        crate::execute::begin_node_session();
-        #[cfg(not(target_os = "wasi"))]
         native::begin_session();
         NodeSession(())
     }
@@ -19,39 +16,23 @@ impl NodeSession {
 
 impl Drop for NodeSession {
     fn drop(&mut self) {
-        #[cfg(target_os = "wasi")]
-        crate::execute::end_node_session();
-        #[cfg(not(target_os = "wasi"))]
         native::end_session();
     }
 }
 
 /// Runs given string as JavaScript code, and returns the value exported as default export.
 /// Value is serialized as JSON.
-pub async fn run_node(code: &str) -> io::Result<String> {
-    #[cfg(not(target_os = "wasi"))]
-    {
-        native::run_node(code)
-    }
-    #[cfg(target_os = "wasi")]
-    {
-        use crate::execute::execute_js;
-        execute_js(code)
-            .await
-            .map_err(|err| io::Error::other(format!("Failed to execute config file: {}", err)))
-    }
+pub fn run_node(code: &str) -> io::Result<String> {
+    native::run_node(code)
 }
 
 /// Stops Node.js started by `run_node`, and waits for it to exit.
 /// Otherwise it may outlive this process for a moment, keeping its working directory in use.
-/// The wasm build runs code in this process, so there is nothing to stop.
 pub fn stop_node() {
-    #[cfg(not(target_os = "wasi"))]
     native::stop();
 }
 
-/// Node.js command server for the native build.
-#[cfg(not(target_os = "wasi"))]
+/// Node.js command server.
 mod native {
     use std::{
         cell::{Cell, RefCell},
@@ -79,7 +60,7 @@ mod native {
     impl Server {
         /// Starts the command server.
         /// It runs code in a worker thread and decides how to run TypeScript files
-        /// (Node.js' type stripping or @nitrogql/esbuild-register), just like the wasm build.
+        /// (Node.js' type stripping or @nitrogql/esbuild-register).
         fn start() -> io::Result<Self> {
             // Set by the npm package, which knows where they are.
             let node = env::var_os("NITROGQL_NODE").unwrap_or_else(|| "node".into());
@@ -185,7 +166,7 @@ mod native {
 }
 
 /// Load the default export of a JS file by executing it and returning the `module.exports` value.
-pub async fn load_default_from_js_file(path: &Path) -> io::Result<String> {
+pub fn load_default_from_js_file(path: &Path) -> io::Result<String> {
     run_node(&format!(
         r#"
 import {{ pathToFileURL }} from "url";
@@ -194,5 +175,4 @@ export default config?.default ?? config;
 "#,
         path.to_string_lossy().escape_default()
     ))
-    .await
 }

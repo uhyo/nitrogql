@@ -40,7 +40,6 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@nitrogql/core": "2.1.0",
-    "@nitrogql/wasi-preview1": "2.1.0"
+    "@nitrogql/core": "2.1.0"
   }
 }

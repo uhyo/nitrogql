@@ -3,14 +3,14 @@ import { exit, stdin, stdout } from "node:process";
 import { getCommandClient } from "./commandClient.js";
 
 /**
- * Command server for the native (non-wasm) build of nitrogql.
+ * Command server for the nitrogql CLI.
  * Reads messages from stdin, one JSON value per line:
  * - A string is a command. Its result is written to stdout as one line of JSON.
  * - `{"session": "begin"}` and `{"session": "end"}` begin and end a session.
  *   They are not responded to.
  * What commands print to stdout is written to stderr, as stdout is only for results.
  * Commands run in command workers, so this decides between Node.js' type
- * stripping and @nitrogql/esbuild-register just like the wasm build does.
+ * stripping and @nitrogql/esbuild-register.
  * Each command runs in a new worker unless it is in a session; nitrogql
  * decides which commands share a worker.
  */

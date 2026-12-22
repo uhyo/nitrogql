@@ -24,7 +24,7 @@ jobs:
         run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
       - uses: Swatinem/rust-cache@v2
       - name: install additional targets
-        run: rustup target add wasm32-wasip1 wasm32-unknown-unknown
+        run: rustup target add wasm32-unknown-unknown
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -62,7 +62,7 @@ jobs:
       - name: publish to npm
         run: |
           # Packages are published in dependency order.
-          for package in $NATIVE_PACKAGES esbuild-register core loader-core wasi-preview1 cli graphql-loader rollup-plugin jest-transform; do
+          for package in $NATIVE_PACKAGES esbuild-register core loader-core cli graphql-loader rollup-plugin jest-transform; do
             echo "::group::publish to npm ($package)"
             pushd "packages/$package"
             name=$(node -p "require('./package.json').name")

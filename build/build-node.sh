@@ -11,10 +11,14 @@ if [ -n "${OPTIMIZE+x}" ]; then
   TARGET_DIR=release
 fi
 
-npm run build -w @nitrogql/core -w @nitrogql/loader-core -w @nitrogql/wasi-preview1 -w @nitrogql/esbuild-register -w @nitrogql/jest-transform
+npm run build -w @nitrogql/core -w @nitrogql/loader-core -w @nitrogql/esbuild-register -w @nitrogql/jest-transform
 
-mkdir -p packages/cli/wasm
-cp target/wasm32-wasip1/$TARGET_DIR/nitrogql-cli.opt.wasm packages/cli/wasm/nitrogql-cli.wasm
+EXE=""
+if [ "${OS:-}" = "Windows_NT" ]; then
+  EXE=.exe
+fi
+# The CLI looks for the package of the current platform in node_modules.
+node build/build-native-package.mjs target/$TARGET_DIR/nitrogql-cli$EXE node_modules/@nitrogql
 
 mkdir -p packages/loader-core/wasm
 cp target/wasm32-unknown-unknown/$TARGET_DIR/graphql-loader.opt.wasm packages/loader-core/wasm/graphql-loader.wasm
@@ -24,5 +28,4 @@ npm pkg set version=${current_version} --json --workspaces
 npm pkg set dependencies.@nitrogql/esbuild-register=${current_version} --json -w @nitrogql/core
 npm pkg set dependencies.@nitrogql/core=${current_version} --json -w @nitrogql/cli -w @nitrogql/rollup-plugin -w @nitrogql/graphql-loader -w @nitrogql/jest-transform
 npm pkg set dependencies.@nitrogql/loader-core=${current_version} --json -w @nitrogql/rollup-plugin -w @nitrogql/graphql-loader -w @nitrogql/jest-transform
-npm pkg set dependencies.@nitrogql/wasi-preview1=${current_version} --json -w @nitrogql/cli
 npx prettier --write "./**/package.json"

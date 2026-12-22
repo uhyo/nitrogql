@@ -40,13 +40,13 @@ mod transform;
 const DIAGNOSTIC_SOURCE: &str = "nitrogql";
 
 /// Runs the content mapper until the connection is closed.
-pub async fn run_content_mapper() {
+pub fn run_content_mapper() {
     logger::init_logger();
     colored::control::set_override(false);
     let mut connection = io::Connection::default();
     let mut server = Server::default();
-    while let Some(message) = connection.receive().await {
-        if let Some(response) = server.handle_message(&message).await {
+    while let Some(message) = connection.receive() {
+        if let Some(response) = server.handle_message(&message) {
             connection.send(&response);
         }
     }
@@ -67,7 +67,7 @@ struct Server {
 
 impl Server {
     /// Handles a JSON-RPC message and returns the response to send, if any.
-    async fn handle_message(&mut self, message: &str) -> Option<String> {
+    fn handle_message(&mut self, message: &str) -> Option<String> {
         let request: JsonRpcRequest = match serde_json::from_str(message) {
             Ok(request) => request,
             Err(err) => {
@@ -80,23 +80,19 @@ impl Server {
             }
         };
         debug!("Received {} request", request.method);
-        let result = self.handle(&request.method, request.params).await;
+        let result = self.handle(&request.method, request.params);
         // Notifications are not responded to.
         let id = request.id?;
         Some(serialize_response(&JsonRpcResponse::new(&id, result)))
     }
 
-    async fn handle(
-        &mut self,
-        method: &str,
-        params: Value,
-    ) -> Result<MethodResult<'_>, JsonRpcError> {
+    fn handle(&mut self, method: &str, params: Value) -> Result<MethodResult<'_>, JsonRpcError> {
         match method {
             "initialize" => self
                 .initialize(parse_params(params)?)
                 .map(MethodResult::Initialize),
             "openProject" => Ok(MethodResult::OpenProject(
-                self.open_project(parse_params(params)?).await,
+                self.open_project(parse_params(params)?),
             )),
             "transform" => self
                 .transform(parse_params(params)?)
@@ -132,13 +128,13 @@ impl Server {
         })
     }
 
-    async fn open_project(&mut self, params: OpenProjectParams) -> OpenProjectResult {
+    fn open_project(&mut self, params: OpenProjectParams) -> OpenProjectResult {
         let (options, option_diagnostics) = parse_options(params.options.as_ref());
         let ts_config_file = Path::new(&params.config_file_name);
         let previous = self
             .closed_project
             .take_if(|project| project.ts_config_file == ts_config_file);
-        let project = Project::open(ts_config_file, &options, previous).await;
+        let project = Project::open(ts_config_file, &options, previous);
         let result = OpenProjectResult {
             config_identity: project.config_identity.clone(),
             watched_files: project

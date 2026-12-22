@@ -101,7 +101,6 @@ export function getCommandClient({
       sessionDepth++;
     },
     endSession: () => {
-      // Throwing would abort the wasm module that calls this.
       if (sessionDepth === 0) {
         return;
       }
