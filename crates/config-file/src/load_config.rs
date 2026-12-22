@@ -110,8 +110,9 @@ pub async fn load_config(
 
     match config_source {
         None => Ok(None),
-        Some((path, source)) => parse_config(&source)
-            .map(|config| Some((path.clone(), config)))
-            .ok_or(ConfigFileError::Validation(path)),
+        Some((path, source)) => match parse_config(&source) {
+            Ok(config) => Ok(Some((path, config))),
+            Err(error) => Err(ConfigFileError::Parse { path, error }),
+        },
     }
 }

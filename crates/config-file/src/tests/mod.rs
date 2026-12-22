@@ -167,3 +167,11 @@ extensions:
         Some("@generated/schema".to_owned())
     );
 }
+
+#[test]
+fn invalid_config_is_an_error() {
+    // syntax error
+    assert!(parse_config("a: [").is_err());
+    // unexpected type
+    assert!(parse_config("schema: { a: b }").is_err());
+}

@@ -24,16 +24,23 @@ export class Task {
   }
 
   /**
-   * Load configuration from given JSON string.
+   * Load configuration from given JSON or YAML string.
+   * Throws if it cannot be parsed; the current config is kept in that case.
    * TODO: in current implementation config is internally shared among all tasks.
    */
   loadConfig(configString: string) {
-    const configFilePathString = this.#bin.alloc.allocString(configString);
-    this.#bin.exports.load_config(
-      configFilePathString.ptr,
-      configFilePathString.size,
-    );
-    configFilePathString.free();
+    const configSource = this.#bin.alloc.allocString(configString);
+    try {
+      const result = this.#bin.exports.load_config(
+        configSource.ptr,
+        configSource.size,
+      );
+      if (!result) {
+        throw new WasmError("graphql-loader failed to load config", this.#bin);
+      }
+    } finally {
+      configSource.free();
+    }
   }
 
   /**
