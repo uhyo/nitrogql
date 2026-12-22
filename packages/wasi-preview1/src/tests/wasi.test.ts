@@ -668,6 +668,64 @@ describe("fs", () => {
         ),
       ).toBe("fo");
     });
+    it("should return entries for a directory with symlinks", () => {
+      // Entries are created in alphabetical order, so that they are listed in
+      // the same order whether or not memfs sorts them.
+      const fs = createTestFS({
+        "/app": {
+          dir: {
+            "a.txt": "hello world",
+          },
+        },
+      });
+      fs.symlinkSync("/app/dir/a.txt", "/app/dir/b-link");
+      fs.symlinkSync("/app/dir/missing", "/app/dir/c-dead");
+      const wasi = initWASI({
+        args: [],
+        env: {},
+        preopens: {
+          "/": "/app",
+        },
+        fs,
+      });
+      wasi.setMemory(memory);
+
+      writeTextToBuf("dir", memory.buffer, 0);
+      const openResult = wasi.path_open(3, 0, 0, 3, 2, 0, 0, 0, 64);
+      expect(openResult).toBe(0);
+      const fd = buffer.getUint32(64, true);
+
+      fillBufRandomly(memory.buffer, 1024, 1024);
+      const result = wasi.fd_readdir(fd, 1024, 1024, 0n, 256);
+      expect(result).toBe(0);
+
+      // A broken symlink does not hide the other entries.
+      const writtenSize = buffer.getUint32(256, true);
+      expect(writtenSize).toBe(24 + 5 + (24 + 6) * 2);
+
+      assertDirent(memory.buffer, 1024, 1n, 5, 4);
+      expect(readBufAsText(new Uint8Array(memory.buffer, 1024 + 24, 5))).toBe(
+        "a.txt",
+      );
+      // Symlinks are reported as themselves, not as their targets.
+      const link = 1024 + 24 + 5;
+      assertDirent(memory.buffer, link, 2n, 6, 7);
+      expect(readBufAsText(new Uint8Array(memory.buffer, link + 24, 6))).toBe(
+        "b-link",
+      );
+      const linkIno = buffer.getBigUint64(link + 8, true);
+      expect(linkIno).toBe(
+        fs.lstatSync("/app/dir/b-link", { bigint: true }).ino,
+      );
+      expect(linkIno).not.toBe(
+        fs.statSync("/app/dir/b-link", { bigint: true }).ino,
+      );
+      const dead = link + 24 + 6;
+      assertDirent(memory.buffer, dead, 3n, 6, 7);
+      expect(readBufAsText(new Uint8Array(memory.buffer, dead + 24, 6))).toBe(
+        "c-dead",
+      );
+    });
   });
   describe("path_filestat_get", () => {
     it("should return stats for file", () => {

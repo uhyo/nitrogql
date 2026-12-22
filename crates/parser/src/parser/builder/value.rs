@@ -100,41 +100,72 @@ pub fn build_string_value(pair: Pair<Rule>, file: usize) -> StringValue {
                 value: mid.into(),
             }
         }
-        Rule::NormalStringValue => {
-            let characters = pair.into_inner();
-            let value = characters
-                .map(|pair| {
-                    let pair = pair.only_child();
-                    match pair.as_rule() {
-                        Rule::EscapedUnicodeBrace => {
-                            let pair = pair.only_child();
-                            let code = u32::from_str_radix(pair.as_str(), 16).unwrap();
-                            char::from_u32(code).expect("Invalid character code")
-                        }
-                        Rule::EscapedUnicode4 => {
-                            // removes \u
-                            let (_, code_str) = pair.as_str().split_at(2);
-                            let code = u32::from_str_radix(code_str, 16).unwrap();
-                            char::from_u32(code).expect("Invalid character code")
-                        }
-                        Rule::EscapedCharacter => match pair.as_str() {
-                            "\\\"" => '"',
-                            "\\\\" => '\\',
-                            "\\/" => '/',
-                            "\\b" => '\u{0008}',
-                            "\\f" => '\u{000c}',
-                            "\\n" => '\n',
-                            "\\r" => '\r',
-                            "\\t" => '\t',
-                            c => panic!("Unknown escape sequence '{}'", c),
-                        },
-                        Rule::NormalStringCharacter => pair.as_str().chars().next().unwrap(),
-                        rule => panic!("Unexpected rule {:?}", rule),
-                    }
-                })
-                .collect();
-            StringValue { position, value }
-        }
+        Rule::NormalStringValue => StringValue {
+            position,
+            value: decode_normal_string_value(pair)
+                .unwrap_or_else(|_| unreachable!("escape sequences are checked before building")),
+        },
         rule => panic!("Unexpected rule as a child of StringValue: {:?}", rule),
     }
+}
+
+/// Decodes the characters of given NormalStringValue.
+/// Returns the escape sequence that does not denote a Unicode scalar value, if any.
+pub fn decode_normal_string_value(pair: Pair<'_, Rule>) -> Result<String, Pair<'_, Rule>> {
+    let mut value = String::new();
+    let mut characters = pair.into_inner().map(|pair| pair.only_child()).peekable();
+    while let Some(pair) = characters.next() {
+        let character = match pair.as_rule() {
+            Rule::EscapedUnicodeBrace => {
+                let digits = pair.clone().only_child();
+                u32::from_str_radix(digits.as_str(), 16)
+                    .ok()
+                    .and_then(char::from_u32)
+            }
+            Rule::EscapedUnicode4 => match escaped_unicode4_value(&pair) {
+                leading @ 0xD800..=0xDBFF => {
+                    // A leading surrogate must be followed by a trailing surrogate,
+                    // and the pair denotes one character.
+                    characters
+                        .next_if(|next| {
+                            next.as_rule() == Rule::EscapedUnicode4
+                                && matches!(escaped_unicode4_value(next), 0xDC00..=0xDFFF)
+                        })
+                        .and_then(|trailing| {
+                            let trailing = escaped_unicode4_value(&trailing);
+                            char::from_u32(
+                                0x10000 + ((leading - 0xD800) << 10) + (trailing - 0xDC00),
+                            )
+                        })
+                }
+                // None for a trailing surrogate without a leading one
+                code => char::from_u32(code),
+            },
+            Rule::EscapedCharacter => Some(match pair.as_str() {
+                "\\\"" => '"',
+                "\\\\" => '\\',
+                "\\/" => '/',
+                "\\b" => '\u{0008}',
+                "\\f" => '\u{000c}',
+                "\\n" => '\n',
+                "\\r" => '\r',
+                "\\t" => '\t',
+                c => panic!("Unknown escape sequence '{}'", c),
+            }),
+            Rule::NormalStringCharacter => pair.as_str().chars().next(),
+            rule => panic!("Unexpected rule {:?}", rule),
+        };
+        match character {
+            Some(character) => value.push(character),
+            None => return Err(pair),
+        }
+    }
+    Ok(value)
+}
+
+/// Returns the value of given EscapedUnicode4 (`\uXXXX`).
+fn escaped_unicode4_value(pair: &Pair<'_, Rule>) -> u32 {
+    // removes \u
+    let (_, code_str) = pair.as_str().split_at(2);
+    u32::from_str_radix(code_str, 16).expect("EscapedUnicode4 has 4 hex digits")
 }

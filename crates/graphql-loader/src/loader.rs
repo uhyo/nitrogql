@@ -1,7 +1,12 @@
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf};
 
+use nitrogql_ast::{
+    OperationDocument,
+    operation::ExecutableDefinition,
+    selection_set::{Selection, SelectionSet},
+};
 use nitrogql_config_file::Config;
-use nitrogql_error::{PositionedError, Result};
+use nitrogql_error::{ErrorCode, PositionedError, Result};
 use thiserror::Error;
 
 use crate::{
@@ -13,6 +18,8 @@ use crate::{
 pub enum LoaderError {
     #[error("Task not found")]
     TaskNotFound,
+    #[error("Fragment '{name}' is not defined")]
+    UnknownFragment { name: String },
 }
 
 /// Initiates a task.
@@ -62,8 +69,62 @@ pub fn emit_js(tasks: &Tasks, task_id: usize, config: &Config) -> Result<String>
         .operations()
         .resolve_imports(&task.root_file_name)
         .expect("Root file should be present")?;
+    check_fragment_spreads(&document)?;
     let js = print_js(&document, config);
     Ok(js)
+}
+
+/// Checks that every fragment spread refers to a fragment in the document
+/// (defined in the file or imported), which the JS printer relies on.
+/// Unlike the CLI, the loader does not check operations against the schema,
+/// so this is the only place to catch a typo in a fragment name.
+fn check_fragment_spreads(document: &OperationDocument) -> Result<()> {
+    let fragment_names = document
+        .definitions
+        .iter()
+        .filter_map(|def| match def {
+            ExecutableDefinition::FragmentDefinition(fragment) => Some(fragment.name.name),
+            ExecutableDefinition::OperationDefinition(_) => None,
+        })
+        .collect::<HashSet<_>>();
+    for def in document.definitions.iter() {
+        let selection_set = match def {
+            ExecutableDefinition::OperationDefinition(operation) => &operation.selection_set,
+            ExecutableDefinition::FragmentDefinition(fragment) => &fragment.selection_set,
+        };
+        check_selection_set(selection_set, &fragment_names)?;
+    }
+    return Ok(());
+
+    fn check_selection_set(
+        selection_set: &SelectionSet,
+        fragment_names: &HashSet<&str>,
+    ) -> Result<()> {
+        for selection in selection_set.selections.iter() {
+            match selection {
+                Selection::Field(field) => {
+                    if let Some(selection_set) = &field.selection_set {
+                        check_selection_set(selection_set, fragment_names)?;
+                    }
+                }
+                Selection::FragmentSpread(spread) => {
+                    let name = spread.fragment_name.name;
+                    if !fragment_names.contains(name) {
+                        return Err(PositionedError::new(
+                            LoaderError::UnknownFragment { name: name.into() }.into(),
+                            Some(spread.fragment_name.position),
+                            vec![],
+                        )
+                        .with_code(ErrorCode::UnknownFragment));
+                    }
+                }
+                Selection::InlineFragment(inline_fragment) => {
+                    check_selection_set(&inline_fragment.selection_set, fragment_names)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -222,5 +283,67 @@ mod tests {
         assert_eq!(required_files.len(), 0);
         let js = emit_js(&tasks, task_id, &Default::default()).unwrap();
         assert_snapshot!(js);
+    }
+
+    #[test]
+    fn unknown_fragment() {
+        let mut tasks = Tasks::new();
+        let task_id = initiate_task(
+            &mut tasks,
+            PathBuf::from("/path/to/op.graphql"),
+            r#"
+            #import Frag1 from "./frag1.graphql"
+            query Test {
+                ...Frag1
+                ... on Query {
+                    test { ...Frag2 }
+                }
+            }
+            "#
+            .to_string(),
+        )
+        .unwrap();
+        load_file(
+            &mut tasks,
+            task_id,
+            PathBuf::from("/path/to/frag1.graphql"),
+            "fragment Frag1 on Query { test2 }".to_string(),
+        )
+        .unwrap();
+        let err = emit_js(&tasks, task_id, &Default::default()).unwrap_err();
+        assert_eq!(err.code(), Some(ErrorCode::UnknownFragment));
+        let position = err.position().unwrap();
+        assert_eq!((position.line, position.column), (5, 30));
+        assert_eq!(
+            err.into_inner().to_string(),
+            "Fragment 'Frag2' is not defined"
+        );
+    }
+
+    #[test]
+    fn unknown_fragment_in_imported_file() {
+        let mut tasks = Tasks::new();
+        let task_id = initiate_task(
+            &mut tasks,
+            PathBuf::from("/path/to/op.graphql"),
+            r#"
+            #import Frag1 from "./frag1.graphql"
+            query Test { ...Frag1 }
+            "#
+            .to_string(),
+        )
+        .unwrap();
+        load_file(
+            &mut tasks,
+            task_id,
+            PathBuf::from("/path/to/frag1.graphql"),
+            "fragment Frag1 on Query { ...Frag2 }".to_string(),
+        )
+        .unwrap();
+        let err = emit_js(&tasks, task_id, &Default::default()).unwrap_err();
+        assert_eq!(
+            err.into_inner().to_string(),
+            "Fragment 'Frag2' is not defined"
+        );
     }
 }

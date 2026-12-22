@@ -46,6 +46,9 @@ pub struct PrintOperationContext<'a> {
     pub operation: &'a OperationDefinition<'a>,
     /// Map from fragment names to fragment definitions.
     pub fragments: &'a HashMap<&'a str, &'a FragmentDefinition<'a>>,
+    /// Whether a variable printed in this module is named `JSON`,
+    /// which shadows the global `JSON` object.
+    pub json_shadowed: bool,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -58,4 +61,7 @@ pub struct PrintFragmentContext<'a> {
     pub fragment: &'a FragmentDefinition<'a>,
     /// Map from fragment names to fragment definitions.
     pub fragments: &'a HashMap<&'a str, &'a FragmentDefinition<'a>>,
+    /// Whether a variable printed in this module is named `JSON`,
+    /// which shadows the global `JSON` object.
+    pub json_shadowed: bool,
 }
