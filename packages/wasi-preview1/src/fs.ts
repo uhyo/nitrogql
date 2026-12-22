@@ -174,7 +174,9 @@ export class FileSystem {
     const result = entries.map((e) => ({
       rawEnt: e,
       name: toUtf8(e.name),
-      ino: this.#fs.statSync(path.join(fd.hostPath, e.name), {
+      // The serial number of the entry itself, as with readdir(3). Following
+      // symlinks would make a broken one fail the whole directory.
+      ino: this.#fs.lstatSync(path.join(fd.hostPath, e.name), {
         bigint: true,
       }).ino,
     }));

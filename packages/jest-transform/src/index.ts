@@ -1,8 +1,10 @@
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import type {
   SyncTransformer,
   TransformedSource,
   TransformerCreator,
+  TransformOptions,
 } from "@jest/transform";
 import { executeConfigFileSync } from "@nitrogql/core";
 import { init } from "@nitrogql/loader-core";
@@ -24,6 +26,10 @@ export type TransformerConfig = {
    */
   additionalTransformerFilenameSuffix?: string;
 };
+
+const packageVersion: string = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf-8"),
+).version;
 
 type SharedLoader = {
   initiateTask: Awaited<ReturnType<typeof init>>["initiateTask"];
@@ -65,56 +71,68 @@ const createTransformer: TransformerCreator<
   const loaderPromise = getLoader();
   const loader = await loaderPromise;
 
-  /**
-   * Config read by this transformer.
-   * As before, the config file is read once per transformer.
-   */
-  let config: { path: string; source: string } | undefined = undefined;
-  function readConfig(configFile: string): string {
-    if (config?.path !== configFile) {
-      config = {
-        path: configFile,
-        source: configFileIsJS(configFile)
-          ? executeConfigFileSync(configFile)
-          : readFileSync(configFile, "utf-8"),
-      };
-    }
-    return config.source;
-  }
+  const additionalTransformer = options?.additionalTransformer
+    ? await loadTransformer(options.additionalTransformer)
+    : undefined;
 
+  /**
+   * Result of the conversion in the last `getCacheKey` call.
+   * When the cache misses, Jest calls `process` after `getCacheKey`
+   * for the same file, so `process` reuses the result (once).
+   */
+  let lastConversion:
+    | {
+        sourcePath: string;
+        sourceText: string;
+        configSource: string | undefined;
+        code: string;
+      }
+    | undefined = undefined;
+
+  /**
+   * Converts given GraphQL file to JavaScript.
+   */
   function convert(
     sourceText: string,
     sourcePath: string,
     configSource: string | undefined,
   ): string {
-    const task = loader.initiateTask(sourcePath, sourceText);
-    let trapped = false;
+    let task: ReturnType<SharedLoader["initiateTask"]> | undefined;
+    let broken = false;
     try {
+      task = loader.initiateTask(sourcePath, sourceText);
       // The loader is shared, so the config may have been loaded
       // by a transformer with another config file.
       if (configSource !== loader.loadedConfigSource) {
+        // `{}` is the default config.
         task.loadConfig(configSource ?? "{}");
         loader.loadedConfigSource = configSource;
       }
       while (true) {
         const status = task.status();
         if (status.status === "ready") {
-          return task.emit();
+          break;
         }
         for (const requiredFile of status.files) {
           const requiredFileSource = readFileSync(requiredFile, "utf-8");
           task.supplyFile(requiredFile, requiredFileSource);
         }
       }
+      return task.emit();
     } catch (error) {
-      trapped = error instanceof WebAssembly.RuntimeError;
+      broken = isBrokenLoaderError(error);
+      if (broken && sharedLoader === loaderPromise) {
+        // Let the transformers of the next test files create a new loader,
+        // so that the failure does not spread to them.
+        sharedLoader = undefined;
+      }
       throw error;
     } finally {
       // The loader lives as long as the worker, so free the task on errors too
-      // (unless the loader trapped, in which case freeing would trap again
+      // (unless the loader is broken, in which case freeing would trap again
       // and hide the original error).
-      if (!trapped) {
-        task.free();
+      if (!broken) {
+        task?.free();
         // Discard the debug log (with NITROGQL_DEBUG), which would otherwise
         // accumulate in the shared loader.
         loader.getLog();
@@ -122,43 +140,89 @@ const createTransformer: TransformerCreator<
     }
   }
 
-  const additionalTransformer = options?.additionalTransformer
-    ? await loadTransformer(options.additionalTransformer)
-    : undefined;
+  function readConfig(options: TransformOptions<TransformerConfig>) {
+    const { configFile } = options.transformerConfig;
+    return configFile === undefined ? undefined : readConfigSource(configFile);
+  }
+
+  function additionalTransformerOptions(
+    options: TransformOptions<TransformerConfig>,
+  ): TransformOptions<unknown> {
+    return {
+      ...options,
+      transformerConfig: additionalTransformer?.[1],
+    };
+  }
+
+  function additionalTransformerFileName(
+    sourcePath: string,
+    options: TransformOptions<TransformerConfig>,
+  ) {
+    return (
+      sourcePath +
+      (options.transformerConfig.additionalTransformerFilenameSuffix ?? ".js")
+    );
+  }
 
   const transformer: SyncTransformer<TransformerConfig> = {
     process(sourceText, sourcePath, options): TransformedSource {
-      const configFile = options.transformerConfig.configFile;
-      const configSource = configFile ? readConfig(configFile) : undefined;
-      let result: string;
-      try {
-        result = convert(sourceText, sourcePath, configSource);
-      } catch (error) {
-        if (
-          error instanceof WebAssembly.RuntimeError &&
-          sharedLoader === loaderPromise
-        ) {
-          // The loader cannot be used after it traps (a panic in Rust code).
-          // Let the transformers of the next test files create a new one,
-          // so that the failure does not spread to them.
-          sharedLoader = undefined;
-        }
-        throw error;
-      }
+      const configSource = readConfig(options);
+      const previous = lastConversion;
+      lastConversion = undefined;
+      const result =
+        previous !== undefined &&
+        previous.sourcePath === sourcePath &&
+        previous.sourceText === sourceText &&
+        previous.configSource === configSource
+          ? previous.code
+          : convert(sourceText, sourcePath, configSource);
       if (additionalTransformer === undefined) {
         return { code: result };
       }
       const transformed = additionalTransformer[0].process(
         result,
-        sourcePath +
-          (options.transformerConfig.additionalTransformerFilenameSuffix ??
-            ".js"),
-        {
-          ...options,
-          transformerConfig: additionalTransformer[1],
-        },
+        additionalTransformerFileName(sourcePath, options),
+        additionalTransformerOptions(options),
       );
       return transformed;
+    },
+    /**
+     * Without this, Jest only looks at the content of the transformed file,
+     * so changes to imported files (`#import`) and to the config file
+     * are not reflected until the cache is cleared.
+     * The cache key is computed from the generated code instead,
+     * which reflects the inputs of the conversion.
+     * Jest calls this once per file per worker (it keeps transformed files
+     * in memory), so converting the file here is acceptable.
+     */
+    getCacheKey(sourceText, sourcePath, options) {
+      const configSource = readConfig(options);
+      const code = convert(sourceText, sourcePath, configSource);
+      lastConversion = { sourcePath, sourceText, configSource, code };
+      const hash = createHash("sha256")
+        // The generated code covers changes to the loader; the version covers
+        // changes to how this transformer processes the generated code.
+        .update(packageVersion)
+        .update("\0")
+        .update(sourcePath)
+        .update("\0")
+        .update(options.configString)
+        .update("\0")
+        .update(options.instrument ? "instrument" : "")
+        .update("\0")
+        .update(code);
+      if (additionalTransformer?.[0].getCacheKey !== undefined) {
+        hash
+          .update("\0")
+          .update(
+            additionalTransformer[0].getCacheKey(
+              code,
+              additionalTransformerFileName(sourcePath, options),
+              additionalTransformerOptions(options),
+            ),
+          );
+      }
+      return hash.digest("hex");
     },
   };
   return transformer;
@@ -168,8 +232,50 @@ export default {
   createTransformer,
 };
 
+/**
+ * Returns whether given error, thrown by a call to the loader,
+ * means that the loader can no longer be used.
+ */
+function isBrokenLoaderError(error: unknown): boolean {
+  return (
+    // a trap, e.g. a panic in the Rust code
+    error instanceof WebAssembly.RuntimeError ||
+    // a stack overflow (e.g. on deeply nested selections), which aborts
+    // the Rust code halfway and makes later calls trap
+    error instanceof RangeError
+  );
+}
+
 function configFileIsJS(configFile: string) {
   return /\.[cm]?[jt]s$/.test(configFile);
+}
+
+/**
+ * Cache of executed JS config files, keyed by path.
+ */
+const jsConfigCache = new Map<string, { version: string; source: string }>();
+
+/**
+ * Reads the config file and returns its content (as JSON for JS config files).
+ */
+function readConfigSource(configFile: string): string {
+  if (!configFileIsJS(configFile)) {
+    return readFileSync(configFile, "utf-8");
+  }
+  // Executing a JS config file spawns Node.js, which is too slow
+  // to do for every file. Re-execute only when the file is modified
+  // (its mtime or size changes).
+  // Changes to files that the config imports are not detected
+  // until then (or until the next Jest run).
+  const { mtimeMs, size } = statSync(configFile);
+  const version = `${mtimeMs}:${size}`;
+  const cached = jsConfigCache.get(configFile);
+  if (cached?.version === version) {
+    return cached.source;
+  }
+  const source = executeConfigFileSync(configFile);
+  jsConfigCache.set(configFile, { version, source });
+  return source;
 }
 
 async function loadTransformer(

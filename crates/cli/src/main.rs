@@ -10,7 +10,6 @@ use builtins::nitrogql_builtins;
 use clap::Parser;
 use context::OutputFormat;
 use file_store::FileStore;
-use globmatch::wrappers::{build_matchers, match_paths};
 use graphql_builtins::generate_builtins;
 use graphql_type_system::Schema;
 use itertools::Itertools;
@@ -40,7 +39,7 @@ use nitrogql_parser::parse_type_system_document;
 
 use self::{
     check::run_check, content_mapper::run_content_mapper, context::CliConfig,
-    generate::run_generate,
+    generate::run_generate, glob_files::match_glob_files,
 };
 
 mod builtins;
@@ -50,6 +49,7 @@ mod context;
 mod error;
 mod file_store;
 mod generate;
+mod glob_files;
 mod load_plugins;
 mod output;
 mod plugin_host;
@@ -317,9 +317,8 @@ fn load_glob_files<'a, S: AsRef<str> + 'a>(
     }
 
     info!("load_glob_files {} {}", root.display(), path_strs.join(" "));
-    let schema_matchers = build_matchers(&path_strs, root).map_err(CliError::GlobError)?;
-    let (paths, _) = match_paths(schema_matchers, None, None);
-    info!("match_paths {paths:?}");
+    let paths = match_glob_files(root, &path_strs).map_err(CliError::GlobError)?;
+    info!("matched {paths:?}");
     let results = paths
         .into_iter()
         .map(|path| {

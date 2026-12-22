@@ -67,16 +67,22 @@ it("uses the config of each transformer when the loader is shared", async () => 
   }
 });
 
-it("does not affect later transformers after the loader traps", async () => {
-  const broken = await transformer.createTransformer({});
-  // A reference to an undefined fragment makes the loader panic.
-  expect(() =>
-    broken.process("query A { ...Undefined }", path.join(dir, "a.graphql"), {
-      transformerConfig: {},
-    }),
-  ).toThrow(WebAssembly.RuntimeError);
-  const next = await transformer.createTransformer({});
-  expect(transform(next, undefined)).toMatch(
-    /^export { FooQuery as default };$/m,
-  );
-});
+it.each(["process", "getCacheKey"])(
+  "does not affect later transformers after the loader breaks in %s",
+  async (method) => {
+    const broken = await transformer.createTransformer({});
+    // Deeply nested selections overflow the stack, which breaks the loader.
+    const depth = 100_000;
+    expect(() =>
+      broken[method](
+        `query A ${"{ a ".repeat(depth)}${"}".repeat(depth)}`,
+        path.join(dir, "a.graphql"),
+        { transformerConfig: {}, configString: "" },
+      ),
+    ).toThrow();
+    const next = await transformer.createTransformer({});
+    expect(transform(next, undefined)).toMatch(
+      /^export { FooQuery as default };$/m,
+    );
+  },
+);
