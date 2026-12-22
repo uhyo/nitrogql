@@ -34,13 +34,19 @@ export type CommandClientOptions = {
    * of a project are loaded by one worker, and loaded again on reopen.
    */
   isolated?: boolean;
+  /**
+   * Whether to write what commands print to stdout to stderr instead.
+   * Needed if stdout is used to communicate with another process.
+   */
+  stdoutToStderr?: boolean;
 };
 
 export function getCommandClient({
   isolated = false,
+  stdoutToStderr = false,
 }: CommandClientOptions = {}): CommandClient {
   if (!isolated) {
-    const w = startWorker();
+    const w = startWorker(stdoutToStderr);
     w.on("error", (error) => {
       console.error(error);
     });
@@ -64,7 +70,7 @@ export function getCommandClient({
    */
   let sessionWorker: Worker | undefined;
   const startIsolatedWorker = () => {
-    const w = startWorker();
+    const w = startWorker(stdoutToStderr);
     workers.add(w);
     w.on("error", (error) => {
       console.error(error);
@@ -113,14 +119,19 @@ export function getCommandClient({
   };
 }
 
-function startWorker(): Worker {
-  return new Worker(new URL("./server.js", import.meta.url), {
+function startWorker(stdoutToStderr: boolean): Worker {
+  const w = new Worker(new URL("./server.js", import.meta.url), {
     env: {
       ...process.env,
       DATA_URL_RESOLUTION_BASE: path.join(process.cwd(), "__entrypoint__"),
     },
     execArgv: ["--no-warnings", ...typeScriptExecArgv()],
+    stdout: stdoutToStderr,
   });
+  if (stdoutToStderr) {
+    w.stdout.on("data", (chunk) => process.stderr.write(chunk));
+  }
+  return w;
 }
 
 async function runCommand(w: Worker, command: string): Promise<unknown> {

@@ -4,7 +4,7 @@ import { argv, env, cwd, stdout } from "node:process";
 import { resolve } from "node:path";
 import { runNative } from "../lib/run-native.mjs";
 
-runNative(argv.slice(2));
+await runNative(argv.slice(2));
 
 // Loaded only when needed, as it takes time.
 const { runWasm } = await import("../lib/run-wasm.mjs");

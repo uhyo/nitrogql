@@ -8,13 +8,14 @@ import { getCommandClient } from "./commandClient.js";
  * - A string is a command. Its result is written to stdout as one line of JSON.
  * - `{"session": "begin"}` and `{"session": "end"}` begin and end a session.
  *   They are not responded to.
+ * What commands print to stdout is written to stderr, as stdout is only for results.
  * Commands run in command workers, so this decides between Node.js' type
  * stripping and @nitrogql/esbuild-register just like the wasm build does.
  * Each command runs in a new worker unless it is in a session; nitrogql
  * decides which commands share a worker.
  */
 
-const client = getCommandClient({ isolated: true });
+const client = getCommandClient({ isolated: true, stdoutToStderr: true });
 const rl = readline.createInterface({
   input: stdin,
 });

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import readline from "node:readline";
+import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -120,5 +121,19 @@ describe("stdio command server", () => {
     } finally {
       server.kill();
     }
+  });
+
+  it("does not mix what commands print with results", async () => {
+    const server = spawn(
+      process.execPath,
+      [fileURLToPath(new URL("command/stdioServer.js", dist))],
+      { stdio: ["pipe", "pipe", "pipe"] },
+    );
+    const [stdout, stderr] = [text(server.stdout), text(server.stderr)];
+    server.stdin.end(
+      JSON.stringify('console.log("hello"); export default 1;') + "\n",
+    );
+    expect(await stdout).toBe('{"result":1}\n');
+    expect(await stderr).toBe("hello\n");
   });
 });

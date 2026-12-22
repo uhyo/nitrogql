@@ -9,7 +9,7 @@ import { runNative } from "../lib/run-native.mjs";
 
 const colorEnv = { CLICOLOR_FORCE: "0", NO_COLOR: "1" };
 
-runNative(["content-mapper"], colorEnv);
+await runNative(["content-mapper"], colorEnv);
 
 // Loaded only when needed, as it takes time.
 const { runWasm } = await import("../lib/run-wasm.mjs");
