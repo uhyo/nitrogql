@@ -13,7 +13,7 @@ type Result = {
 
 type Variables = {};
 
-const Query: TypedDocumentNode<Result, Variables> = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","variableDefinitions":[],"directives":[],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"me"},"arguments":[],"directives":[],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"JSON"},"directives":[]}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"JSON"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"User"}},"directives":[],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"},"arguments":[],"directives":[]}]}}]} as unknown as TypedDocumentNode<Result, Variables>;
+const Query: TypedDocumentNode<Result, Variables> = {"kind":"Document","definitions":[{"kind":"OperationDefinition","operation":"query","selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"me"},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"FragmentSpread","name":{"kind":"Name","value":"JSON"}}]}}]}},{"kind":"FragmentDefinition","name":{"kind":"Name","value":"JSON"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"User"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}}]}}]} as unknown as TypedDocumentNode<Result, Variables>;
 
 export { Query as default };
 
@@ -21,4 +21,4 @@ export type JSON = {
   id: Schema.__OperationOutput.ID;
 };
 
-export const JSON: TypedDocumentNode<JSON, never> = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"JSON"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"User"}},"directives":[],"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"},"arguments":[],"directives":[]}]}}]} as unknown as TypedDocumentNode<JSON, never>;
+export const JSON: TypedDocumentNode<JSON, never> = {"kind":"Document","definitions":[{"kind":"FragmentDefinition","name":{"kind":"Name","value":"JSON"},"typeCondition":{"kind":"NamedType","name":{"kind":"Name","value":"User"}},"selectionSet":{"kind":"SelectionSet","selections":[{"kind":"Field","name":{"kind":"Name","value":"id"}}]}}]} as unknown as TypedDocumentNode<JSON, never>;

@@ -5,7 +5,6 @@ exports[`snapshot test 1`] = `
   "default": {
     "definitions": [
       {
-        "directives": [],
         "kind": "OperationDefinition",
         "name": {
           "kind": "Name",
@@ -16,8 +15,6 @@ exports[`snapshot test 1`] = `
           "kind": "SelectionSet",
           "selections": [
             {
-              "arguments": [],
-              "directives": [],
               "kind": "Field",
               "name": {
                 "kind": "Name",
@@ -25,7 +22,6 @@ exports[`snapshot test 1`] = `
               },
             },
             {
-              "directives": [],
               "kind": "FragmentSpread",
               "name": {
                 "kind": "Name",
@@ -34,10 +30,8 @@ exports[`snapshot test 1`] = `
             },
           ],
         },
-        "variableDefinitions": [],
       },
       {
-        "directives": [],
         "kind": "FragmentDefinition",
         "name": {
           "kind": "Name",
@@ -47,8 +41,6 @@ exports[`snapshot test 1`] = `
           "kind": "SelectionSet",
           "selections": [
             {
-              "arguments": [],
-              "directives": [],
               "kind": "Field",
               "name": {
                 "kind": "Name",

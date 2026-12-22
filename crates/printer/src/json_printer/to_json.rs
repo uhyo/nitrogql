@@ -5,8 +5,8 @@ use nitrogql_ast::{
     operation::{ExecutableDefinition, FragmentDefinition, OperationDefinition, OperationDocument},
     selection_set::{Field, FragmentSpread, InlineFragment, Selection, SelectionSet},
     r#type::{NamedType, Type},
-    value::Value,
-    variable::VariableDefinition,
+    value::{Arguments, Value},
+    variable::{VariableDefinition, VariablesDefinition},
 };
 
 use super::helpers::{Argument, JSONValue, Name, Variable};
@@ -87,18 +87,8 @@ impl JsonPrintable for OperationDefinition<'_> {
         if let Some(name) = &self.name {
             writer.value("name", JSONValue(&Name(name.name)));
         }
-        let mut variable_definitions_writer = writer.array("variableDefinitions");
-        if let Some(ref def) = self.variables_definition {
-            for v in def.definitions.iter() {
-                v.print_json(&mut variable_definitions_writer.object());
-            }
-        }
-        variable_definitions_writer.end();
-        let mut directives_writer = writer.array("directives");
-        for v in &self.directives {
-            v.print_json(&mut directives_writer.object());
-        }
-        directives_writer.end();
+        write_variable_definitions(self.variables_definition.as_ref(), writer);
+        write_directives(&self.directives, writer);
         write_selection_set(&self.selection_set, writer);
     }
 }
@@ -111,11 +101,7 @@ impl JsonPrintable for FragmentDefinition<'_> {
             name: self.type_condition,
         })
         .print_json(&mut writer.object("typeCondition"));
-        let mut directives_writer = writer.array("directives");
-        for d in self.directives.iter() {
-            d.print_json(&mut directives_writer.object());
-        }
-        directives_writer.end();
+        write_directives(&self.directives, writer);
         write_selection_set(&self.selection_set, writer);
     }
 }
@@ -128,11 +114,7 @@ impl JsonPrintable for VariableDefinition<'_> {
         if let Some(ref value) = self.default_value {
             value.print_json(&mut writer.object("defaultValue"));
         }
-        let mut directives_writer = writer.array("directives");
-        for d in self.directives.iter() {
-            d.print_json(&mut directives_writer.object());
-        }
-        directives_writer.end();
+        write_directives(&self.directives, writer);
     }
 }
 
@@ -140,12 +122,7 @@ impl JsonPrintable for Directive<'_> {
     fn print_json<W: JSONWriter>(&self, writer: &mut JSONObjectWriter<W>) {
         writer.value("kind", "Directive");
         writer.value("name", JSONValue(&Name(self.name.name)));
-        let mut arguments_writer = writer.array("arguments");
-        if let Some(ref arguments) = self.arguments {
-            for (name, value) in arguments.arguments.iter() {
-                Argument::new(name.name, value).print_json(&mut arguments_writer.object());
-            }
-        }
+        write_arguments(self.arguments.as_ref(), writer);
     }
 }
 
@@ -251,19 +228,8 @@ impl JsonPrintable for Field<'_> {
         if let Some(ref alias) = self.alias {
             writer.value("alias", JSONValue(&Name(alias.name)));
         }
-
-        let mut arguments_writer = writer.array("arguments");
-        if let Some(ref arguments) = self.arguments {
-            for (name, value) in arguments.arguments.iter() {
-                Argument::new(name.name, value).print_json(&mut arguments_writer.object());
-            }
-        }
-        arguments_writer.end();
-        let mut directives_writer = writer.array("directives");
-        for d in self.directives.iter() {
-            d.print_json(&mut directives_writer.object());
-        }
-        directives_writer.end();
+        write_arguments(self.arguments.as_ref(), writer);
+        write_directives(&self.directives, writer);
         if let Some(ref selection_set) = self.selection_set {
             write_selection_set(selection_set, writer);
         }
@@ -274,10 +240,7 @@ impl JsonPrintable for FragmentSpread<'_> {
     fn print_json<W: JSONWriter>(&self, writer: &mut JSONObjectWriter<W>) {
         writer.value("kind", "FragmentSpread");
         writer.value("name", JSONValue(&Name(self.fragment_name.name)));
-        let mut directives_writer = writer.array("directives");
-        for d in self.directives.iter() {
-            d.print_json(&mut directives_writer.object());
-        }
+        write_directives(&self.directives, writer);
     }
 }
 
@@ -288,11 +251,7 @@ impl JsonPrintable for InlineFragment<'_> {
             let mut type_condition_writer = writer.object("typeCondition");
             Type::Named(NamedType { name: *cond }).print_json(&mut type_condition_writer);
         }
-        let mut directives_writer = writer.array("directives");
-        for d in self.directives.iter() {
-            d.print_json(&mut directives_writer.object());
-        }
-        directives_writer.end();
+        write_directives(&self.directives, writer);
         write_selection_set(&self.selection_set, writer);
     }
 }
@@ -303,4 +262,46 @@ fn write_selection_set<W: JSONWriter>(set: &SelectionSet<'_>, writer: &mut JSONO
     }
     let mut selection_set_writer = writer.object("selectionSet");
     set.print_json(&mut selection_set_writer);
+}
+
+// Empty `variableDefinitions`, `arguments` and `directives` are omitted in the same way as
+// `parse` of graphql-js 17 does. These fields are typed as optional in graphql-js 15, 16 and 17.
+
+/// Writes the `variableDefinitions` field. It is omitted when there are no variables.
+fn write_variable_definitions<W: JSONWriter>(
+    variables_definition: Option<&VariablesDefinition<'_>>,
+    writer: &mut JSONObjectWriter<W>,
+) {
+    let Some(def) = variables_definition.filter(|d| !d.definitions.is_empty()) else {
+        return;
+    };
+    let mut variable_definitions_writer = writer.array("variableDefinitions");
+    for v in def.definitions.iter() {
+        v.print_json(&mut variable_definitions_writer.object());
+    }
+}
+
+/// Writes the `arguments` field. It is omitted when there are no arguments.
+fn write_arguments<W: JSONWriter>(
+    arguments: Option<&Arguments<'_>>,
+    writer: &mut JSONObjectWriter<W>,
+) {
+    let Some(arguments) = arguments.filter(|a| !a.arguments.is_empty()) else {
+        return;
+    };
+    let mut arguments_writer = writer.array("arguments");
+    for (name, value) in arguments.arguments.iter() {
+        Argument::new(name.name, value).print_json(&mut arguments_writer.object());
+    }
+}
+
+/// Writes the `directives` field. It is omitted when there are no directives.
+fn write_directives<W: JSONWriter>(directives: &[Directive<'_>], writer: &mut JSONObjectWriter<W>) {
+    if directives.is_empty() {
+        return;
+    }
+    let mut directives_writer = writer.array("directives");
+    for d in directives {
+        d.print_json(&mut directives_writer.object());
+    }
 }
