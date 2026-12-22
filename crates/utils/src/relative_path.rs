@@ -68,6 +68,17 @@ pub fn normalize_path(path: &Path) -> PathBuf {
     result
 }
 
+/// Converts a path into a string that uses forward slashes even on Windows,
+/// as module specifiers and source maps do.
+pub fn path_to_slash(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.into_owned()
+    }
+}
+
 /// Calculates file-to-file relative path.
 pub fn resolve_relative_path(from_file: &Path, relative: &Path) -> PathBuf {
     let mut result = from_file.to_path_buf();
@@ -82,6 +93,18 @@ fn test_normalize_windows_path() {
     assert_eq!(
         normalize_path(Path::new("C:/path/to/../main.graphql")),
         Path::new(r"C:\path\main.graphql")
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn test_path_to_slash() {
+    assert_eq!(
+        path_to_slash(&relative_path(
+            Path::new(r"C:\path\to\main.graphql"),
+            Path::new(r"C:\path\schema\a.graphql")
+        )),
+        "../schema/a.graphql"
     );
 }
 

@@ -17,7 +17,7 @@ use nitrogql_printer::{
     GraphQLPrinter, OperationTypePrinterOptions, ResolverTypePrinter, ResolverTypePrinterOptions,
     SchemaTypePrinter, SchemaTypePrinterOptions, print_types_for_operation_document,
 };
-use nitrogql_utils::relative_path;
+use nitrogql_utils::{path_to_slash, relative_path};
 use sourcemap_writer::{JsStringWriter, SourceWriter, SourceWriterBuffers, print_source_map_json};
 
 use super::{check::run_check, context::CliContext};
@@ -182,14 +182,12 @@ pub fn run_generate(mut context: CliContext) -> Result<CliContext> {
                     .schema_module_specifier
                     .clone()
                     .unwrap_or_else(|| {
-                        path_to_ts(relative_path(
+                        path_to_slash(&path_to_ts(relative_path(
                             resolvers_output.as_ref(),
                             schema_output
                                 .as_ref()
                                 .expect("This should be prevented by config validation"),
-                        ))
-                        .to_string_lossy()
-                        .to_string()
+                        )))
                     });
                 let mut writer = SourceWriter::new();
                 writer.set_file_index_mapper(file_map.file_indices.clone());
@@ -294,14 +292,12 @@ fn generate_operation_type_printer_options(
         .schema_module_specifier
         .clone()
         .unwrap_or_else(|| {
-            path_to_ts(relative_path(
+            path_to_slash(&path_to_ts(relative_path(
                 decl_file_path,
                 schema_output
                     .as_ref()
                     .expect("This should be prevented by config validation"),
-            ))
-            .to_string_lossy()
-            .to_string()
+            )))
         });
     printer_options
 }
