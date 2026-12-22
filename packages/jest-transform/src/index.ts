@@ -31,17 +31,45 @@ const packageVersion: string = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8"),
 ).version;
 
+type SharedLoader = {
+  initiateTask: Awaited<ReturnType<typeof init>>["initiateTask"];
+  getLog: Awaited<ReturnType<typeof init>>["getLog"];
+  /**
+   * Source of the config currently loaded into the loader.
+   * `undefined` means the default config.
+   */
+  loadedConfigSource: string | undefined;
+};
+
+/**
+ * The loader shared by all transformers in the process.
+ * Jest creates transformers for every test file, even for test files
+ * that do not import GraphQL files, so initializing the loader
+ * (reading and compiling the WebAssembly module) for each of them is costly.
+ */
+let sharedLoader: Promise<SharedLoader> | undefined;
+
+function getLoader(): Promise<SharedLoader> {
+  sharedLoader ??= init().then(
+    ({ initiateTask, getLog }) => ({
+      initiateTask,
+      getLog,
+      loadedConfigSource: undefined,
+    }),
+    (error) => {
+      sharedLoader = undefined;
+      throw error;
+    },
+  );
+  return sharedLoader;
+}
+
 const createTransformer: TransformerCreator<
   SyncTransformer<TransformerConfig>,
   TransformerConfig
 > = async (options) => {
-  const { initiateTask } = await init();
-
-  /**
-   * Config source currently loaded into the loader.
-   * `undefined` means the default config.
-   */
-  let loadedConfigSource: string | undefined = undefined;
+  const loaderPromise = getLoader();
+  const loader = await loaderPromise;
 
   const additionalTransformer = options?.additionalTransformer
     ? await loadTransformer(options.additionalTransformer)
@@ -69,13 +97,16 @@ const createTransformer: TransformerCreator<
     sourcePath: string,
     configSource: string | undefined,
   ): string {
-    const task = initiateTask(sourcePath, sourceText);
-    let trapped = false;
+    let task: ReturnType<SharedLoader["initiateTask"]> | undefined;
+    let broken = false;
     try {
-      if (configSource !== loadedConfigSource) {
+      task = loader.initiateTask(sourcePath, sourceText);
+      // The loader is shared, so the config may have been loaded
+      // by a transformer with another config file.
+      if (configSource !== loader.loadedConfigSource) {
         // `{}` is the default config.
         task.loadConfig(configSource ?? "{}");
-        loadedConfigSource = configSource;
+        loader.loadedConfigSource = configSource;
       }
       while (true) {
         const status = task.status();
@@ -89,14 +120,22 @@ const createTransformer: TransformerCreator<
       }
       return task.emit();
     } catch (error) {
-      trapped = error instanceof WebAssembly.RuntimeError;
+      broken = isBrokenLoaderError(error);
+      if (broken && sharedLoader === loaderPromise) {
+        // Let the transformers of the next test files create a new loader,
+        // so that the failure does not spread to them.
+        sharedLoader = undefined;
+      }
       throw error;
     } finally {
-      // `getCacheKey` also converts files now, so do not leave failed tasks
-      // in the loader (unless the loader trapped, in which case freeing
-      // would trap again and hide the original error).
-      if (!trapped) {
-        task.free();
+      // The loader lives as long as the worker, so free the task on errors too
+      // (unless the loader is broken, in which case freeing would trap again
+      // and hide the original error).
+      if (!broken) {
+        task?.free();
+        // Discard the debug log (with NITROGQL_DEBUG), which would otherwise
+        // accumulate in the shared loader.
+        loader.getLog();
       }
     }
   }
@@ -192,6 +231,20 @@ const createTransformer: TransformerCreator<
 export default {
   createTransformer,
 };
+
+/**
+ * Returns whether given error, thrown by a call to the loader,
+ * means that the loader can no longer be used.
+ */
+function isBrokenLoaderError(error: unknown): boolean {
+  return (
+    // a trap, e.g. a panic in the Rust code
+    error instanceof WebAssembly.RuntimeError ||
+    // a stack overflow (e.g. on deeply nested selections), which aborts
+    // the Rust code halfway and makes later calls trap
+    error instanceof RangeError
+  );
+}
 
 function configFileIsJS(configFile: string) {
   return /\.[cm]?[jt]s$/.test(configFile);
