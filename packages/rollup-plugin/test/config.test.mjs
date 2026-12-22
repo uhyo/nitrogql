@@ -191,3 +191,16 @@ test("a failure to load the config file is retried in the next build", async () 
   write("ready", "");
   assert.match((await build({ a: "config.mjs" })).a, namedExport);
 });
+
+test("an invalid config file is reported and does not break later builds", async () => {
+  write("a.yml", yamlConfig(false));
+  assert.match((await build({ a: "a.yml" })).a, namedExport);
+  // Repeat the failure, since a crash of the WebAssembly module on each failure
+  // would only make it unusable after hundreds of them.
+  rewrite("a.yml", "a: [");
+  for (let i = 0; i < 1000; i++) {
+    await assert.rejects(build({ a: "a.yml" }), /failed to load config/);
+  }
+  rewrite("a.yml", yamlConfig(true));
+  assert.match((await build({ a: "a.yml" })).a, defaultExport);
+});
