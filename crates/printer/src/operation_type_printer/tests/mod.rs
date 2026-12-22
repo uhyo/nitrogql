@@ -368,6 +368,67 @@ fn print_values() {
     assert_snapshot!(result);
 }
 
+#[test]
+fn print_values_with_fragment_named_json() {
+    // `const JSON` would shadow the global `JSON`, so values are printed as object literals.
+    let doc = parse_operation_document(
+        "
+        query {
+            me {
+                ...JSON
+            }
+        }
+        fragment JSON on User {
+            id
+        }
+        ",
+        0,
+    )
+    .unwrap();
+    let (doc, _) = resolve_operation_extensions(doc).unwrap();
+    let mut result = String::new();
+    let mut writer = JustWriter::new(&mut result);
+    let schema = type_system();
+    let schema = ast_to_type_system(&schema);
+    let options = OperationTypePrinterOptions {
+        print_values: true,
+        ..Default::default()
+    };
+    print_types_for_operation_document(options, &schema, &doc, &mut writer).unwrap();
+    assert!(!result.contains("JSON.parse"));
+    assert_snapshot!(result);
+}
+
+#[test]
+fn print_values_with_schema_namespace_named_json() {
+    // `import type * as JSON` would shadow the global `JSON`, so values are printed as object literals.
+    let doc = parse_operation_document(
+        "
+        query {
+            me {
+                id
+            }
+        }
+        ",
+        0,
+    )
+    .unwrap();
+    let (doc, _) = resolve_operation_extensions(doc).unwrap();
+    let mut result = String::new();
+    let mut writer = JustWriter::new(&mut result);
+    let schema = type_system();
+    let schema = ast_to_type_system(&schema);
+    let options = OperationTypePrinterOptions {
+        print_values: true,
+        schema_root_namespace: "JSON".to_owned(),
+        ..Default::default()
+    };
+    print_types_for_operation_document(options, &schema, &doc, &mut writer).unwrap();
+    assert!(result.contains("import type * as JSON from"));
+    assert!(!result.contains("JSON.parse"));
+    assert_snapshot!(result);
+}
+
 mod skip_include {
     use super::*;
 
