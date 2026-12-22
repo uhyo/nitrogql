@@ -13,7 +13,9 @@
       "default": "./lib/index.mjs"
     }
   },
-  "scripts": {},
+  "scripts": {
+    "todo:test": "node --test \"test/*.test.mjs\""
+  },
   "keywords": [
     "nitrogql",
     "rollup-plugin"

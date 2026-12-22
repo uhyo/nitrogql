@@ -35,7 +35,7 @@ impl OperationPrinterVisitor for OperationJSPrinterVisitor {
             &operation.name_pos(),
         );
         writer.write(" = ");
-        print_operation_runtime(writer, operation, context.fragments);
+        print_operation_runtime(writer, operation, context.fragments, context.json_shadowed);
         writer.write(";\n\n");
         Ok(())
     }
@@ -54,7 +54,7 @@ impl OperationPrinterVisitor for OperationJSPrinterVisitor {
 
         writer.write_for(context.var_name, &fragment.name);
         writer.write(" = ");
-        print_fragment_runtime(writer, fragment, context.fragments);
+        print_fragment_runtime(writer, fragment, context.fragments, context.json_shadowed);
         writer.write(";\n\n");
         Ok(())
     }

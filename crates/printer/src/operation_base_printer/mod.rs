@@ -50,6 +50,14 @@ where
                 _ => None,
             })
             .collect();
+        let json_shadowed = document.definitions.iter().any(|def| match def {
+            ExecutableDefinition::OperationDefinition(def) => {
+                operation_variable_name(&self.options, def).operation_variable_name == "JSON"
+            }
+            ExecutableDefinition::FragmentDefinition(def) => {
+                def.name.name.to_owned() + &self.options.fragment_variable_suffix == "JSON"
+            }
+        });
 
         for d in document.definitions.iter() {
             match d {
@@ -62,6 +70,7 @@ where
                         export_result_type: self.options.export_result_type,
                         operation: def,
                         fragments: &fragments,
+                        json_shadowed,
                     };
                     self.visitor
                         .print_operation_definition(context, self.writer)?;
@@ -81,6 +90,7 @@ where
                         exported,
                         fragment: def,
                         fragments: &fragments,
+                        json_shadowed,
                     };
                     self.visitor
                         .print_fragment_definition(context, self.writer)?;
