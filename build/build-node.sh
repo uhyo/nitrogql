@@ -13,12 +13,8 @@ fi
 
 npm run build -w @nitrogql/core -w @nitrogql/loader-core -w @nitrogql/esbuild-register -w @nitrogql/jest-transform
 
-EXE=""
-if [ "${OS:-}" = "Windows_NT" ]; then
-  EXE=.exe
-fi
 # The CLI looks for the package of the current platform in node_modules.
-node build/build-native-package.mjs target/$TARGET_DIR/nitrogql-cli$EXE node_modules/@nitrogql
+node build/build-native-package.mjs target/$TARGET_DIR node_modules/@nitrogql
 
 mkdir -p packages/loader-core/wasm
 cp target/wasm32-unknown-unknown/$TARGET_DIR/graphql-loader.opt.wasm packages/loader-core/wasm/graphql-loader.wasm

@@ -18,7 +18,7 @@ pub use error::ConfigFileError;
 #[cfg(feature = "fs")]
 pub use load_config::load_config;
 #[cfg(feature = "execute_js")]
-pub use node::{NodeSession, load_default_from_js_file, run_node, stop_node};
+pub use node::{NodeHost, NodeSession, load_default_from_js_file, run_node, set_node_host};
 pub use parse_config::parse_config;
 pub use scalar_type::{ScalarTypeConfig, SendReceiveScalarTypeConfig, SeparateScalarTypeConfig};
 pub use type_target::TypeTarget;

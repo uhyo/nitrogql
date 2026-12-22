@@ -41,9 +41,5 @@ simple_logger = "5.2.0"
 typed-arena = "2.0.2"
 self_cell = "1.3.0"
 
-# The allocator of musl is slow.
-[target.'cfg(target_env = "musl")'.dependencies]
-mimalloc = "0.1.52"
-
 [dev-dependencies]
 insta = "1.48.0"

@@ -152,7 +152,7 @@ export default function CLIUsage() {
 
         <h3 id="supported-platforms">Supported platforms</h3>
         <p>
-          The CLI is a native binary, which is installed as an optional
+          The CLI is a native Node.js addon, which is installed as an optional
           dependency of <code>@nitrogql/cli</code>. It supports macOS, Linux and
           Windows on arm64 and x64.
         </p>

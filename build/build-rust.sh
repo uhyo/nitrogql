@@ -13,7 +13,7 @@ if [ -n "${OPTIMIZE+x}" ]; then
 fi
 
 (
-  cd crates/cli
+  cd crates/napi
   cargo rustc $RUSTC_FLAGS
 )
 

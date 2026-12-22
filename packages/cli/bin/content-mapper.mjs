@@ -5,4 +5,4 @@
 
 import { runNative } from "../lib/run-native.mjs";
 
-await runNative(["content-mapper"], { CLICOLOR_FORCE: "0", NO_COLOR: "1" });
+runNative(["content-mapper"]);

@@ -1,7 +1,6 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    process,
 };
 
 use anyhow::Result;
@@ -56,11 +55,6 @@ mod schema_loader;
 #[cfg(test)]
 mod tests;
 
-/// The allocator of musl makes the CLI about 1.5 times slower than on glibc.
-#[cfg(target_env = "musl")]
-#[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
 #[derive(Parser, Debug)]
 struct Args {
     #[arg(long, short = 'c')]
@@ -81,17 +75,19 @@ struct Args {
     commands: Vec<String>,
 }
 
-fn main() {
-    let args = env::args().collect::<Vec<_>>();
+/// Runs nitrogql with given command-line arguments, including the program name.
+/// Returns the exit code.
+pub fn run(args: Vec<String>) -> i32 {
     if args.get(1).map(String::as_str) == Some("content-mapper") {
         run_content_mapper();
+        0
     } else {
-        run_cli(args);
+        run_cli(args)
     }
 }
 
 /// Run as CLI.
-pub fn run_cli(args: impl IntoIterator<Item = String>) {
+fn run_cli(args: Vec<String>) -> i32 {
     simple_logger::SimpleLogger::new()
         .with_level(log::LevelFilter::Error)
         .env()
@@ -100,7 +96,14 @@ pub fn run_cli(args: impl IntoIterator<Item = String>) {
     let mut output = CliOutput::new();
     let sources = Arena::new();
     let mut file_store = FileStore::new(&sources);
-    let args = Args::parse_from(args);
+    let args = match Args::try_parse_from(args) {
+        Ok(args) => args,
+        // This includes `--help`.
+        Err(err) => {
+            let _ = err.print();
+            return err.exit_code();
+        }
+    };
     let output_format = args.output_format;
     // Files do not change during a run, so one worker loads them all.
     let session = NodeSession::begin();
@@ -120,7 +123,7 @@ pub fn run_cli(args: impl IntoIterator<Item = String>) {
         }
     }
 
-    process::exit(code);
+    code
 }
 
 /// Adds the result of running CLI to the output.
