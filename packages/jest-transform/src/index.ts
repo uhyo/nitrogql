@@ -5,7 +5,7 @@ import type {
   TransformerCreator,
 } from "@jest/transform";
 import { executeConfigFileSync } from "@nitrogql/core";
-import { init } from "@nitrogql/loader-core";
+import { compile, type Loader } from "@nitrogql/loader-core";
 
 export type TransformerConfig = {
   /**
@@ -25,14 +25,24 @@ export type TransformerConfig = {
   additionalTransformerFilenameSuffix?: string;
 };
 
-type SharedLoader = {
-  initiateTask: Awaited<ReturnType<typeof init>>["initiateTask"];
-  getLog: Awaited<ReturnType<typeof init>>["getLog"];
+type LoaderState = {
+  loader: Loader;
   /**
    * Source of the config currently loaded into the loader.
    * `undefined` means the default config.
    */
   loadedConfigSource: string | undefined;
+};
+
+type SharedLoader = {
+  /**
+   * Returns the current loader, creating one if there is none.
+   */
+  get(): LoaderState;
+  /**
+   * Drops the current loader, so that the next `get` creates a new one.
+   */
+  discard(): void;
 };
 
 /**
@@ -43,13 +53,18 @@ type SharedLoader = {
  */
 let sharedLoader: Promise<SharedLoader> | undefined;
 
-function getLoader(): Promise<SharedLoader> {
-  sharedLoader ??= init().then(
-    ({ initiateTask, getLog }) => ({
-      initiateTask,
-      getLog,
-      loadedConfigSource: undefined,
-    }),
+function getSharedLoader(): Promise<SharedLoader> {
+  sharedLoader ??= compile().then(
+    (createLoader) => {
+      let state: LoaderState | undefined;
+      return {
+        get: () =>
+          (state ??= { loader: createLoader(), loadedConfigSource: undefined }),
+        discard: () => {
+          state = undefined;
+        },
+      };
+    },
     (error) => {
       sharedLoader = undefined;
       throw error;
@@ -58,12 +73,25 @@ function getLoader(): Promise<SharedLoader> {
   return sharedLoader;
 }
 
+/**
+ * Whether the error means that the loader was interrupted in the middle of
+ * its execution. Such a loader cannot be used anymore, because its internal
+ * state is left inconsistent.
+ */
+function isFatalLoaderError(error: unknown): boolean {
+  return (
+    // a trap, including a panic in Rust code
+    error instanceof WebAssembly.RuntimeError ||
+    // a stack overflow, which V8 does not report as a trap
+    error instanceof RangeError
+  );
+}
+
 const createTransformer: TransformerCreator<
   SyncTransformer<TransformerConfig>,
   TransformerConfig
 > = async (options) => {
-  const loaderPromise = getLoader();
-  const loader = await loaderPromise;
+  const shared = await getSharedLoader();
 
   /**
    * Config read by this transformer.
@@ -87,14 +115,15 @@ const createTransformer: TransformerCreator<
     sourcePath: string,
     configSource: string | undefined,
   ): string {
-    const task = loader.initiateTask(sourcePath, sourceText);
-    let trapped = false;
+    const state = shared.get();
+    const task = state.loader.initiateTask(sourcePath, sourceText);
+    let broken = false;
     try {
       // The loader is shared, so the config may have been loaded
       // by a transformer with another config file.
-      if (configSource !== loader.loadedConfigSource) {
+      if (configSource !== state.loadedConfigSource) {
         task.loadConfig(configSource ?? "{}");
-        loader.loadedConfigSource = configSource;
+        state.loadedConfigSource = configSource;
       }
       while (true) {
         const status = task.status();
@@ -107,17 +136,17 @@ const createTransformer: TransformerCreator<
         }
       }
     } catch (error) {
-      trapped = error instanceof WebAssembly.RuntimeError;
+      broken = isFatalLoaderError(error);
       throw error;
     } finally {
       // The loader lives as long as the worker, so free the task on errors too
-      // (unless the loader trapped, in which case freeing would trap again
+      // (unless the loader is broken, in which case freeing would fail too
       // and hide the original error).
-      if (!trapped) {
+      if (!broken) {
         task.free();
         // Discard the debug log (with NITROGQL_DEBUG), which would otherwise
         // accumulate in the shared loader.
-        loader.getLog();
+        state.loader.getLog();
       }
     }
   }
@@ -134,14 +163,10 @@ const createTransformer: TransformerCreator<
       try {
         result = convert(sourceText, sourcePath, configSource);
       } catch (error) {
-        if (
-          error instanceof WebAssembly.RuntimeError &&
-          sharedLoader === loaderPromise
-        ) {
-          // The loader cannot be used after it traps (a panic in Rust code).
-          // Let the transformers of the next test files create a new one,
-          // so that the failure does not spread to them.
-          sharedLoader = undefined;
+        if (isFatalLoaderError(error)) {
+          // Let the next conversion, by any transformer, use a new loader,
+          // so that the failure does not spread to other files.
+          shared.discard();
         }
         throw error;
       }

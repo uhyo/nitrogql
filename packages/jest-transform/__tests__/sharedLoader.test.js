@@ -67,16 +67,48 @@ it("uses the config of each transformer when the loader is shared", async () => 
   }
 });
 
-it("does not affect later transformers after the loader traps", async () => {
-  const broken = await transformer.createTransformer({});
-  // A reference to an undefined fragment makes the loader panic.
-  expect(() =>
-    broken.process("query A { ...Undefined }", path.join(dir, "a.graphql"), {
-      transformerConfig: {},
-    }),
-  ).toThrow(WebAssembly.RuntimeError);
-  const next = await transformer.createTransformer({});
-  expect(transform(next, undefined)).toMatch(
-    /^export { FooQuery as default };$/m,
+describe("after the loader breaks", () => {
+  const brokenSources = {
+    // A reference to an undefined fragment makes the loader panic.
+    trap: ["query A { ...Undefined }", WebAssembly.RuntimeError],
+    // Deep nesting overflows the stack, which is not reported as a trap.
+    "stack overflow": [
+      `query A ${"{ a ".repeat(100000)}${"}".repeat(100000)}`,
+      RangeError,
+    ],
+  };
+
+  it.each(Object.entries(brokenSources))(
+    "%s: other files can still be converted",
+    async (_, [brokenSource, expectedError]) => {
+      const namedExport = path.join(dir, "named-export.yml");
+      const broken = await transformer.createTransformer({});
+      const existing = await transformer.createTransformer({
+        configFile: namedExport,
+      });
+      // Load the config before the loader breaks,
+      // to see that it is loaded again into the new loader.
+      transform(existing, namedExport);
+
+      expect(() =>
+        broken.process(brokenSource, path.join(dir, "a.graphql"), {
+          transformerConfig: { configFile: namedExport },
+        }),
+      ).toThrow(expectedError);
+
+      // a transformer that existed before
+      expect(transform(existing, namedExport)).toMatch(
+        /^export const FooDocument = /m,
+      );
+      // the transformer that broke the loader
+      expect(transform(broken, undefined)).toMatch(
+        /^export { FooQuery as default };$/m,
+      );
+      // a transformer created later
+      const next = await transformer.createTransformer({});
+      expect(transform(next, undefined)).toMatch(
+        /^export { FooQuery as default };$/m,
+      );
+    },
   );
 });
