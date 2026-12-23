@@ -67,11 +67,13 @@ fn max_depth(glob: &str) -> Option<usize> {
     }
     let mut depth = 1;
     // In braces, the depth before them and the depth of the deepest alternative so far.
-    // Nested braces are not supported by `globmatch`.
+    // Nested braces are not limited. Whether they are allowed depends on the version of
+    // `globset`: 0.4.16 rejects them, but later 0.4.x versions accept them.
     let mut braces: Option<(usize, usize)> = None;
     for c in glob.chars() {
         match (c, &mut braces) {
             ('{', None) => braces = Some((depth, depth)),
+            ('{', Some(_)) => return None,
             (',', Some((start, deepest))) => {
                 *deepest = depth.max(*deepest);
                 depth = *start;
@@ -227,6 +229,7 @@ mod tests {
         assert_eq!(max_depth("x/{a,b/c/d,e/f}/*.graphql"), Some(5));
         assert_eq!(max_depth("{a/b,c}/{d,e/f}"), Some(4));
         assert_eq!(max_depth("{a,b/**}/c.graphql"), None);
+        assert_eq!(max_depth("{a/b/{c,d/e},f}.graphql"), None);
         assert_eq!(max_depth(r"{a\,b/c,d}.graphql"), None);
         assert_eq!(max_depth("a[!x]b.graphql"), None);
     }
