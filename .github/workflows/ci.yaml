@@ -28,11 +28,11 @@ jobs:
       # some code is only compiled for the wasm targets, so lint those too
       - name: lint (wasm)
         run: |
-          cargo clippy --target wasm32-wasip1 -- -D warnings
+          cargo clippy --target wasm32-wasip1 -p nitrogql-cli -- -D warnings
           cargo clippy --target wasm32-unknown-unknown -p graphql-loader -- -D warnings
       # currently `cargo wasi test` doesn't run, so ensure at least that it builds
       - name: build (wasi)
-        run: cargo build --target wasm32-wasip1
+        run: cargo build --target wasm32-wasip1 -p nitrogql-cli
   unit-test-js:
     runs-on: ubuntu-latest
     name: unit-test-js (Node ${{ matrix.node-version }})
@@ -71,17 +71,6 @@ jobs:
         run: npm run todo:test -w @nitrogql/jest-transform -w @nitrogql/graphql-loader -w @nitrogql/rollup-plugin
       - name: run e2e tests
         run: npm run e2e-test --workspace ./e2e-tests
-      - name: run content mapper e2e tests (native)
-        run: |
-          cargo build -p nitrogql-cli
-          NITROGQL_NATIVE_BINARY=../../target/debug/nitrogql-cli npm run e2e-test:native
-        working-directory: e2e-tests/content-mapper
-      - name: run e2e tests through the native package
-        run: |
-          node build/build-native-package.mjs target/debug/nitrogql-cli node_modules/@nitrogql
-          npm run e2e-test --workspace ./e2e-tests
-          # the examples below use the wasm module
-          rm -r node_modules/@nitrogql/cli-linux-x64
       - name: run nitrogql in nextjs example
         run: |
           npm run generate
@@ -94,6 +83,13 @@ jobs:
           npm run generate
           npm run build
         working-directory: examples/vite
+      - name: run e2e tests with the native addon
+        run: |
+          cargo build -p nitrogql-napi
+          node build/build-native-package.mjs target/debug node_modules/@nitrogql
+          # the CLI would silently use the wasm module if this failed
+          node -e 'require("@nitrogql/cli-linux-x64/nitrogql.node")'
+          npm run e2e-test --workspace ./e2e-tests
   # The content mapper exposes the whole drive to the wasm module and receives
   # paths from TypeScript, so path handling differs on Windows.
   e2e-test-content-mapper-windows:
@@ -116,12 +112,10 @@ jobs:
       - name: run e2e tests
         run: npm run e2e-test
         working-directory: e2e-tests/content-mapper
-      - name: run e2e tests (native)
+      - name: run e2e tests with the native addon
         run: |
-          cargo build -p nitrogql-cli
-          NITROGQL_NATIVE_BINARY=../../target/debug/nitrogql-cli.exe npm run e2e-test:native
-        working-directory: e2e-tests/content-mapper
-      - name: run e2e tests through the native package
-        run: |
-          node build/build-native-package.mjs target/debug/nitrogql-cli.exe node_modules/@nitrogql
+          cargo build -p nitrogql-napi
+          node build/build-native-package.mjs target/debug node_modules/@nitrogql
+          # the CLI would silently use the wasm module if this failed
+          node -e 'require("@nitrogql/cli-win32-x64/nitrogql.node")'
           npm run e2e-test --workspace ./e2e-tests

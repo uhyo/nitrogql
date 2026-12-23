@@ -50,8 +50,6 @@ jobs:
       - name: add native packages to optionalDependencies of the CLI
         run: |
           for package in $NATIVE_PACKAGES; do
-            # artifacts do not keep permissions
-            chmod +x "packages/$package"/nitrogql*
             name=$(node -p "require('./packages/$package/package.json').name")
             version=$(node -p "require('./packages/$package/package.json').version")
             (cd packages/cli && npm pkg set "optionalDependencies.$name=$version")

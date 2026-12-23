@@ -1,19 +1,19 @@
-// Runs the native binary of nitrogql. Shared by the entry points in `bin`.
+// Runs nitrogql as a Node.js addon. Shared by the entry points in `bin`.
 
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { createRequire } from "node:module";
-import process, { arch, env, execPath, platform } from "node:process";
+
+// Do not import `node:process`, as it initializes `process.stdin` and others.
+// They make pipes non-blocking, while the addon uses stdio by itself.
+const { arch, env, platform } = process;
 
 const require = createRequire(import.meta.url);
 
 /**
- * Returns the path to the native binary for the current platform.
- * It is in an optional dependency, so it may not be installed.
+ * Loads the addon for the current platform.
+ * It is in an optional dependency of this package, so it may not be installed.
  */
-function findBinary() {
+function loadAddon() {
   const packageName = `@nitrogql/cli-${platform}-${arch}`;
-  const binaryName = platform === "win32" ? "nitrogql.exe" : "nitrogql";
   try {
     // If the right version failed to install, another version that belongs to
     // another copy of @nitrogql/cli may be found.
@@ -21,72 +21,64 @@ function findBinary() {
     if (version !== require("../package.json").version) {
       return undefined;
     }
-    return require.resolve(`${packageName}/${binaryName}`);
+    // This fails if, for example, the addon is for glibc but the system uses musl.
+    return require(`${packageName}/nitrogql.node`);
   } catch {
     return undefined;
   }
 }
 
-/** @type {NodeJS.Signals[]} */
-const signals = ["SIGHUP", "SIGINT", "SIGTERM"];
-
 /**
- * Runs the native binary with given arguments, and exits when it does.
- * Returns if it is not available. The caller should run the wasm module then.
+ * Runs nitrogql with given arguments, and exits when it finishes.
+ * Returns false if the addon is not available. The caller should run the wasm module then.
  *
  * @param {readonly string[]} args Command-line arguments, without the program name.
- * @param {Record<string, string>} [extraEnv]
  */
-export async function runNative(args, extraEnv) {
-  if (env.NITROGQL_DISABLE_NATIVE) {
-    return;
-  }
-  const binary = findBinary();
-  if (binary === undefined) {
-    return;
+export function runNative(args) {
+  const addon = env.NITROGQL_DISABLE_NATIVE ? undefined : loadAddon();
+  if (addon === undefined) {
+    return false;
   }
 
-  /** @type {import("node:child_process").ChildProcess | undefined} */
-  let child;
-  /** @param {NodeJS.Signals} signal */
-  const forwardSignal = (signal) => child?.kill(signal);
-  for (const signal of signals) {
-    process.on(signal, forwardSignal);
-  }
-  /** @type {number | null} */
-  let status;
-  /** @type {NodeJS.Signals | null} */
-  let signal;
-  try {
-    child = spawn(binary, args, {
-      stdio: "inherit",
-      env: {
-        ...env,
-        ...extraEnv,
-        // The binary runs config files and schemas written in JavaScript with
-        // these. It cannot find @nitrogql/core by itself, which may only be
-        // reachable from this package.
-        NITROGQL_NODE: execPath,
-        NITROGQL_COMMAND_SERVER: import.meta
-          .resolve("@nitrogql/core/commandStdioServer.js"),
-      },
-    });
-    [status, signal] = await once(child, "exit");
-  } catch {
-    // The binary did not start, e.g. because it is for glibc but the system uses musl.
-    return;
-  } finally {
-    for (const signal of signals) {
-      process.off(signal, forwardSignal);
+  // Runs config files and schemas written in JavaScript.
+  /** @type {import("@nitrogql/core/commandClient.js").CommandClient | undefined} */
+  let client;
+  let inSession = false;
+
+  /** @param {{ kind: "beginSession" | "endSession" | "run", code?: string }} request */
+  async function handleRequest({ kind, code }) {
+    switch (kind) {
+      case "beginSession":
+        inSession = true;
+        client?.beginSession();
+        break;
+      case "endSession":
+        inSession = false;
+        client?.endSession();
+        break;
+      case "run":
+        // No other request comes until this one is replied to.
+        try {
+          if (client === undefined) {
+            // Loaded only when needed, as it takes time.
+            const { getCommandClient } =
+              await import("@nitrogql/core/commandClient.js");
+            client = getCommandClient();
+            if (inSession) {
+              client.beginSession();
+            }
+          }
+          const result = await client.run(code);
+          addon.reply(JSON.stringify(result ?? null));
+        } catch (error) {
+          addon.reply(undefined, String(error));
+        }
+        break;
     }
   }
-  if (status === 127) {
-    // nitrogql does not use this status. NixOS has a stub in place of the
-    // dynamic linker, which exits with this.
-    return;
-  }
-  if (signal) {
-    process.kill(process.pid, signal);
-  }
-  process.exit(status ?? 1);
+
+  addon.start(["nitrogql", ...args], handleRequest, (code) =>
+    process.exit(code),
+  );
+  return true;
 }

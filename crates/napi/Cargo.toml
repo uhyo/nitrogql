@@ -1,0 +1,23 @@
+[package]
+name = "nitrogql-napi"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+# Only Node.js can load this.
+test = false
+doctest = false
+
+[dependencies]
+nitrogql-async-runtime = { path = "../async-runtime" }
+nitrogql-cli = { path = "../cli" }
+nitrogql-config-file = { path = "../config-file", features = ["execute_js"] }
+napi = { version = "3.18.0", default-features = false, features = ["napi8"] }
+napi-derive = "3.9.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+napi-build = "2.8.0"
