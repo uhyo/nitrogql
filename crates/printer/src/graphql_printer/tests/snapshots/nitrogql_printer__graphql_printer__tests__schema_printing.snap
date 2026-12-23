@@ -11,10 +11,10 @@ scalar Int
 "Single line description"
 type User implements & HasID {
   """
-                  Multi
-                  line
-                  description
-                  """
+  Multi
+  line
+  description
+  """
   id: ID!
   name: String!
   type: UserType!
@@ -45,4 +45,3 @@ input UserSearchQuery {
   name: String
   keywords: [String!]
 }
-

@@ -652,9 +652,14 @@ mod spans {
 mod string_escapes {
     use crate::parser::{parse_operation_document, parse_type_system_document};
     use nitrogql_ast::{
-        operation_ext::ExecutableDefinitionExt, selection_set::Selection, value::Value,
+        base::Pos,
+        operation_ext::ExecutableDefinitionExt,
+        selection_set::Selection,
+        value::{StringValue, Value},
     };
     use nitrogql_error::PositionedError;
+    use nitrogql_printer::GraphQLPrinter;
+    use sourcemap_writer::{JustWriter, SourceMapWriter};
 
     /// Returns the value of the string argument of the first field.
     fn string_argument(string: &str) -> String {
@@ -727,5 +732,61 @@ mod string_escapes {
         let source = r#"type Query { foo(arg: String = "\uD800"): String }"#;
         let err: PositionedError = parse_type_system_document(source, 0).unwrap_err().into();
         assert_eq!(&source[err.position().unwrap().span()], r"\uD800");
+    }
+    #[test]
+    fn block_strings() {
+        // common indentation, blank first and last lines, and the escaped delimiter
+        assert_eq!(
+            string_argument(
+                r#""""
+                  hello
+                    w \""" z
+
+                  !
+                """"#
+            ),
+            "hello\n  w \"\"\" z\n\n!"
+        );
+        // the first line does not count towards the common indentation
+        assert_eq!(
+            string_argument("\"\"\"  a\n    b\n   c\"\"\""),
+            "  a\n b\nc"
+        );
+        // all kinds of line terminators
+        assert_eq!(
+            string_argument("\"\"\"\r\n\ta\r\tb\n\tc\r\n\"\"\""),
+            "a\nb\nc"
+        );
+        assert_eq!(string_argument("\"\"\"\"\"\""), "");
+        assert_eq!(string_argument("\"\"\"\n  \n\"\"\""), "");
+    }
+
+    #[test]
+    fn printed_strings_keep_the_value() {
+        for value in [
+            r#"say "hi" \ bye"#,
+            "a\nb",
+            "a\n  b\n\n   \nc",
+            "  a\nb",
+            "  a\n  b",
+            "\na\nb",
+            "a\nb\n",
+            "a\nb\n  ",
+            "a\r\nb",
+            "a\nb\"",
+            "a\nb\\",
+            "a\n\"\"\"\"\" \\\"\"\"",
+        ] {
+            let mut printed = String::new();
+            let mut writer = JustWriter::new(&mut printed);
+            // indentation added by the writer is not a part of the value
+            writer.indent();
+            StringValue {
+                position: Pos::builtin(),
+                value: value.into(),
+            }
+            .print_graphql(&mut writer);
+            assert_eq!(string_argument(&printed), value, "printed as {printed}");
+        }
     }
 }
