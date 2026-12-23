@@ -22,7 +22,6 @@ graphql-builtins = { path = "../builtins" }
 graphql-type-system = { path = "../type-system" }
 json-writer = "0.4.0"
 lru = "0.18.0"
-glob = "0.3.3"
 anyhow = "1.0.102"
 pest = "2.8.6"
 pest_derive = "2.8.6"
