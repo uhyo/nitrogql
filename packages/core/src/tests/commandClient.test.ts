@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { text } from "node:stream/consumers";
+import { setTimeout } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 
 // Workers run the built server, so the built code is tested.
@@ -98,5 +99,29 @@ client.close();
     expect(await stdout).toBe("");
     // Nothing is lost when the worker is terminated.
     expect(await stderr).toBe("log\n".repeat(10000) + "error\n");
+  });
+
+  it("waits for a slow reader if stderr is non-blocking", async () => {
+    // The process has this pipe non-blocking when nitrogql runs as a wasm module.
+    const child = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        `
+import { stderr } from "node:process";
+stderr;
+const { getCommandClient } = await import(${JSON.stringify(
+          new URL("command/commandClient.js", dist).href,
+        )});
+const client = getCommandClient();
+await client.run('console.log("x".repeat(1024 * 1024)); export default 1;');
+client.close();
+`,
+      ],
+      { stdio: ["ignore", "ignore", "pipe"] },
+    );
+    await setTimeout(500);
+    expect(await text(child.stderr)).toBe("x".repeat(1024 * 1024) + "\n");
   });
 });
