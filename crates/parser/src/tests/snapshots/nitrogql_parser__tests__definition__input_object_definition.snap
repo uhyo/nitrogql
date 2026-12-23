@@ -1,6 +1,6 @@
 ---
-source: parser/src/tests/mod.rs
-expression: "print_graphql(parse_type_system_document(\"\n                input Foo {\n                    foo: String!\n                    bar: String!\n                }\n                input Bar @wow {\n                    \\\"this is foo\\\" foo: String = \\\"aaa\\\"  @wow\n                    bar: Bar\n                }\n                \\\"\\\"\\\"\n                Description of type\n                \\\"\\\"\\\"\n                input Baz {\n                    baz: Int! = 3\n                }\n\n                extend input Foo {\n                    foo2: String! @foo(num: 2)\n                }\n                extend input Bar @barber\n                \").unwrap())"
+source: crates/parser/src/tests/mod.rs
+expression: "print_graphql(parse_type_system_document(\"\n                input Foo {\n                    foo: String!\n                    bar: String!\n                }\n                input Bar @wow {\n                    \\\"this is foo\\\" foo: String = \\\"aaa\\\"  @wow\n                    bar: Bar\n                }\n                \\\"\\\"\\\"\n                Description of type\n                \\\"\\\"\\\"\n                input Baz {\n                    baz: Int! = 3\n                }\n\n                extend input Foo {\n                    foo2: String! @foo(num: 2)\n                }\n                extend input Bar @barber\n                \",\n0).unwrap())"
 ---
 input Foo {
   foo: String!
@@ -13,9 +13,7 @@ input Bar @wow {
   bar: Bar
 }
 
-"""
-                Description of type
-                """
+"Description of type"
 input Baz {
   baz: Int! = 3
 }
@@ -25,5 +23,3 @@ extend input Foo {
 }
 
 extend input Bar @barber
-
-
