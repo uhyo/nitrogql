@@ -53,10 +53,11 @@ pub fn match_glob_files(root: &Path, globs: &[&str]) -> Result<Vec<PathBuf>, Str
 /// Returns the maximum number of path components that paths matched by a given glob have,
 /// or `None` if it is not limited.
 ///
-/// `*` and `?` do not match separators, so a path matched by a glob has at most
-/// as many separators as the glob has. For alternatives in braces, the one with
-/// the most separators counts. `**` and character classes (e.g. `[!x]`) can match
-/// separators, so globs with them have no limit.
+/// `*`, `?` and character classes (e.g. `[!x]`) do not match separators, so a path
+/// matched by a glob has at most as many separators as the glob has. For alternatives
+/// in braces, the one with the most separators counts. `**` can match separators, so
+/// globs with it have no limit. Globs with character classes are not limited either,
+/// since braces and commas in them are literal.
 fn max_depth(glob: &str) -> Option<usize> {
     if glob.contains("**") || glob.contains('[') {
         return None;
@@ -67,8 +68,7 @@ fn max_depth(glob: &str) -> Option<usize> {
     }
     let mut depth = 1;
     // In braces, the depth before them and the depth of the deepest alternative so far.
-    // Nested braces are not limited. Whether they are allowed depends on the version of
-    // `globset`: 0.4.16 rejects them, but later 0.4.x versions accept them.
+    // Globs with nested braces are rare, so do not limit them.
     let mut braces: Option<(usize, usize)> = None;
     for c in glob.chars() {
         match (c, &mut braces) {
@@ -157,6 +157,14 @@ mod tests {
                 &["./{app/x/b,app/a,schema/nested/b}.{gql,graphql}"],
                 &["app/a.gql", "app/x/b.gql", "schema/nested/b.graphql"],
             ),
+            (
+                &["./{app/{a,x/b}.gql,schema.graphql}"],
+                &["app/a.gql", "app/x/b.gql", "schema.graphql"],
+            ),
+            (
+                &["./{schema/{a,nested/b},b}.graphql"],
+                &["b.graphql", "schema/a.graphql", "schema/nested/b.graphql"],
+            ),
             (&["./schema/*/*.graphql"], &["schema/nested/b.graphql"]),
             (&["./app/x/../a.gql"], &["app/a.gql"]),
             (&["app/x/b.gql"], &["app/x/b.gql"]),
@@ -174,9 +182,10 @@ mod tests {
             ),
             (&["./.hidden.graphql"], &[]),
             (&["./app/.hidden/d.gql"], &[]),
-            // Character classes can match separators.
-            (&["./app[!y]a.gql"], &["app/a.gql"]),
-            (&["./app[.-0]x/b.gql"], &["app/x/b.gql"]),
+            // Character classes do not match separators.
+            (&["./app[!y]a.gql"], &[]),
+            (&["./app[.-0]x/b.gql"], &[]),
+            (&["./app/[!y]/[a-b].gql"], &["app/x/b.gql"]),
             // The remaining pattern is taken from the glob by its length after
             // normalization, so its components can differ from the glob's.
             (&["*/{b.graphql,b///c}"], &["b.graphql"]),
