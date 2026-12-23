@@ -556,7 +556,6 @@ dependencies = [
  "nitrogql-printer",
  "nitrogql-semantics",
  "nitrogql-utils",
- "once_cell",
  "pest",
  "pest_derive",
  "self_cell",
