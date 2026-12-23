@@ -1,6 +1,6 @@
 //! Finds files matched by globs in the config.
 
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, is_separator};
 
 use globmatch::{
     is_hidden_entry,
@@ -50,17 +50,41 @@ pub fn match_glob_files(root: &Path, globs: &[&str]) -> Result<Vec<PathBuf>, Str
     Ok(paths)
 }
 
-/// Returns the number of path components that paths matched by a given glob have,
-/// or `None` if it can vary.
+/// Returns the maximum number of path components that paths matched by a given glob have,
+/// or `None` if it is not limited.
 ///
-/// `*` and `?` do not match separators, so a glob matches paths with as many
-/// components as it has, unless it has `**`, alternatives in braces, or
-/// character classes (which can match separators, e.g. `[!x]`).
+/// `*` and `?` do not match separators, so a path matched by a glob has at most
+/// as many separators as the glob has. For alternatives in braces, the one with
+/// the most separators counts. `**` and character classes (e.g. `[!x]`) can match
+/// separators, so globs with them have no limit.
 fn max_depth(glob: &str) -> Option<usize> {
-    if glob.contains("**") || glob.contains('{') || glob.contains('[') {
+    if glob.contains("**") || glob.contains('[') {
         return None;
     }
-    Some(Path::new(glob).components().count())
+    // Braces and commas can be escaped with `\`. Such globs are rare, so do not limit them.
+    if glob.contains('{') && glob.contains('\\') {
+        return None;
+    }
+    let mut depth = 1;
+    // In braces, the depth before them and the depth of the deepest alternative so far.
+    // Nested braces are not supported by `globmatch`.
+    let mut braces: Option<(usize, usize)> = None;
+    for c in glob.chars() {
+        match (c, &mut braces) {
+            ('{', None) => braces = Some((depth, depth)),
+            (',', Some((start, deepest))) => {
+                *deepest = depth.max(*deepest);
+                depth = *start;
+            }
+            ('}', Some((_, deepest))) => {
+                depth = depth.max(*deepest);
+                braces = None;
+            }
+            (c, _) if is_separator(c) => depth += 1,
+            _ => {}
+        }
+    }
+    Some(depth)
 }
 
 #[cfg(test)]
@@ -122,6 +146,14 @@ mod tests {
             (
                 &["./app/{a.gql,x/*.graphql}"],
                 &["app/a.gql", "app/x/c.graphql"],
+            ),
+            (
+                &["./{schema,b}.{graphql,gql}"],
+                &["b.graphql", "schema.graphql"],
+            ),
+            (
+                &["./{app/x/b,app/a,schema/nested/b}.{gql,graphql}"],
+                &["app/a.gql", "app/x/b.gql", "schema/nested/b.graphql"],
             ),
             (&["./schema/*/*.graphql"], &["schema/nested/b.graphql"]),
             (&["./app/x/../a.gql"], &["app/a.gql"]),
@@ -189,7 +221,13 @@ mod tests {
         assert_eq!(max_depth("a/*/b.graphql"), Some(3));
         assert_eq!(max_depth("**/*.graphql"), None);
         assert_eq!(max_depth("a/**"), None);
-        assert_eq!(max_depth("{a,b/c}.graphql"), None);
+        assert_eq!(max_depth("schema.{graphql,gql}"), Some(1));
+        assert_eq!(max_depth("{a,b/c}.graphql"), Some(2));
+        assert_eq!(max_depth("{b/c,a}.graphql"), Some(2));
+        assert_eq!(max_depth("x/{a,b/c/d,e/f}/*.graphql"), Some(5));
+        assert_eq!(max_depth("{a/b,c}/{d,e/f}"), Some(4));
+        assert_eq!(max_depth("{a,b/**}/c.graphql"), None);
+        assert_eq!(max_depth(r"{a\,b/c,d}.graphql"), None);
         assert_eq!(max_depth("a[!x]b.graphql"), None);
     }
 }
