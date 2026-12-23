@@ -1,11 +1,13 @@
-name: Build native binaries
-# Builds the npm packages that contain native binaries of the CLI.
+name: Build native addons
+# Builds the npm packages that contain the native addon of the CLI.
 on:
   workflow_call:
   pull_request:
     paths:
       - .github/workflows/build-native.yaml
+      - build/build-native-in-container.sh
       - build/build-native-package.mjs
+      - crates/napi/**
       - packages/cli/lib/run-native.mjs
       - rust-toolchain.toml
 
@@ -17,9 +19,9 @@ jobs:
     name: build (${{ matrix.target }})
     strategy:
       matrix:
-        # Each target is built on its own platform, so that the binary can be run.
-        # Linux binaries are linked statically with musl, so that they run on any
-        # distribution.
+        # Each target is built on its own platform, so that the addon can be run.
+        # Linux addons are built in containers, as they need at least the glibc
+        # they are built with. Node.js 22 needs glibc 2.28, too.
         include:
           - target: darwin-arm64
             runner: macos-latest
@@ -27,10 +29,20 @@ jobs:
             runner: macos-15-intel
           - target: linux-arm64
             runner: ubuntu-24.04-arm
-            rust-target: aarch64-unknown-linux-musl
+            build-image: quay.io/pypa/manylinux_2_28_aarch64
+            test-image: node:22-bullseye-slim
+          - target: linux-arm64-musl
+            runner: ubuntu-24.04-arm
+            build-image: alpine:3.20
+            test-image: node:22-alpine
           - target: linux-x64
             runner: ubuntu-latest
-            rust-target: x86_64-unknown-linux-musl
+            build-image: quay.io/pypa/manylinux_2_28_x86_64
+            test-image: node:22-bullseye-slim
+          - target: linux-x64-musl
+            runner: ubuntu-latest
+            build-image: alpine:3.20
+            test-image: node:22-alpine
           # Do not require the Visual C++ runtime to be installed.
           - target: win32-arm64
             runner: windows-11-arm
@@ -42,38 +54,42 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      CARGO_PROFILE_RELEASE_LTO: fat
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
     steps:
       - uses: actions/checkout@v7
-      - name: install musl
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools
-          rustup target add ${{ matrix.rust-target }}
       - uses: Swatinem/rust-cache@v2
+        if: ${{ !matrix.build-image }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: build
-        run: cargo build --release -p nitrogql-cli ${{ matrix.rust-target && format('--target {0}', matrix.rust-target) }}
+        if: ${{ !matrix.build-image }}
+        run: cargo build --release -p nitrogql-napi
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
-          CARGO_PROFILE_RELEASE_STRIP: symbols
-          CARGO_PROFILE_RELEASE_LTO: fat
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
+      - name: build in a container
+        if: matrix.build-image
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work \
+            -e CARGO_PROFILE_RELEASE_STRIP -e CARGO_PROFILE_RELEASE_LTO -e CARGO_PROFILE_RELEASE_CODEGEN_UNITS \
+            "${{ matrix.build-image }}" sh build/build-native-in-container.sh
+          # the container runs as root
+          sudo chown -R "$USER" target
       - name: make package
-        run: node build/build-native-package.mjs target/${{ matrix.rust-target }}/release/nitrogql-cli${{ runner.os == 'Windows' && '.exe' || '' }} target/npm
-      - name: run the binary
+        run: node build/build-native-package.mjs target/release target/npm ${{ endsWith(matrix.target, '-musl') && '--musl' || '' }}
+      - name: run the addon
         run: |
-          test -d target/npm/cli-${{ matrix.target }}
-          cd sample_gql
-          ../target/npm/cli-${{ matrix.target }}/nitrogql check
-      - name: run the binary on other distributions
-        if: runner.os == 'Linux'
-        run: |
-          for image in alpine:3 debian:11; do
-            docker run --rm -v "$PWD:/work:ro" -w /work/sample_gql "$image" ../target/npm/cli-${{ matrix.target }}/nitrogql check
-          done
+          code='require(process.argv[1]).start(["nitrogql", "check"], () => {}, (code) => process.exit(code))'
+          addon="../target/npm/cli-${{ matrix.target }}/nitrogql.node"
+          if [ -n "${{ matrix.test-image }}" ]; then
+            docker run --rm -v "$PWD:/work:ro" -w /work/sample_gql "${{ matrix.test-image }}" node -e "$code" "$addon"
+          else
+            cd sample_gql
+            node -e "$code" "$addon"
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: cli-${{ matrix.target }}

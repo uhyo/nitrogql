@@ -14,7 +14,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./commandStdioServer.js": "./dist/command/stdioServer.js"
+    "./commandClient.js": {
+      "types": "./dist/command/commandClient.d.ts",
+      "default": "./dist/command/commandClient.js"
+    }
   },
   "scripts": {
     "build": "tsc",

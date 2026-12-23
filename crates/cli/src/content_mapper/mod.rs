@@ -8,7 +8,6 @@
 use std::{collections::HashMap, path::Path};
 
 use log::{debug, error};
-use nitrogql_config_file::stop_node;
 use nitrogql_error::ErrorCode;
 use nitrogql_utils::path_to_slash;
 use serde::{Serialize, de::DeserializeOwned};
@@ -50,7 +49,6 @@ pub async fn run_content_mapper() {
             connection.send(&response);
         }
     }
-    stop_node();
 }
 
 #[derive(Default)]

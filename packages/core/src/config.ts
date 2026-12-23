@@ -5,10 +5,7 @@
 import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import { readString, utf8Len, writeString } from "./memory.js";
-import {
-  getCommandClient,
-  type CommandClientOptions,
-} from "./command/commandClient.js";
+import { getCommandClient } from "./command/commandClient.js";
 import { typeScriptExecArgv } from "./typeStripping.js";
 
 /**
@@ -67,11 +64,9 @@ export type InitNitrogqlConfigResult = {
  * Initialize the `nitrogql_helper/config` namespace.
  * This namespace is depended by nitrogql's wasm modules.
  */
-export function initConfigNamespace(
-  options?: CommandClientOptions,
-): InitNitrogqlConfigResult {
+export function initConfigNamespace(): InitNitrogqlConfigResult {
   let module: WebAssembly.Exports | undefined = undefined;
-  const w = getCommandClient(options);
+  const w = getCommandClient();
   const namespace: NitrogqlConfigNamespace = {
     execute_node,
     begin_session: () => w.beginSession(),

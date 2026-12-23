@@ -17,7 +17,7 @@ jobs:
       # Required for npm OIDC Trusted Publishing
       id-token: write
     env:
-      NATIVE_PACKAGES: cli-darwin-arm64 cli-darwin-x64 cli-linux-arm64 cli-linux-x64 cli-win32-arm64 cli-win32-x64
+      NATIVE_PACKAGES: cli-darwin-arm64 cli-darwin-x64 cli-linux-arm64 cli-linux-arm64-musl cli-linux-x64 cli-linux-x64-musl cli-win32-arm64 cli-win32-x64
     steps:
       - uses: actions/checkout@v7
       - name: install rustup
@@ -50,8 +50,6 @@ jobs:
       - name: add native packages to optionalDependencies of the CLI
         run: |
           for package in $NATIVE_PACKAGES; do
-            # artifacts do not keep permissions
-            chmod +x "packages/$package"/nitrogql*
             name=$(node -p "require('./packages/$package/package.json').name")
             version=$(node -p "require('./packages/$package/package.json').version")
             (cd packages/cli && npm pkg set "optionalDependencies.$name=$version")
