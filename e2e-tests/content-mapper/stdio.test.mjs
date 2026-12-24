@@ -158,7 +158,8 @@ await new Promise(() => setInterval(() => {}, 1000));
   for (const name of ["stdout", "stderr"]) {
     it(
       `content mapper exits when stdin is closed while ${name} is full`,
-      { timeout },
+      // On Windows, the wasm module blocks Node.js when it writes to a full pipe.
+      { skip: process.platform === "win32" && !isNative, timeout },
       async ({ signal }) => {
         await writeFile(
           configFile,
