@@ -1,3 +1,6 @@
+// See `stdio.rs`.
+#![cfg_attr(not(test), warn(clippy::print_stdout, clippy::print_stderr))]
+
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -36,8 +39,12 @@ use nitrogql_operation_set::OperationSet;
 use nitrogql_parser::parse_type_system_document;
 
 use self::{
-    check::run_check, content_mapper::run_content_mapper, context::CliConfig,
-    generate::run_generate, glob_files::match_glob_files,
+    check::run_check,
+    content_mapper::run_content_mapper,
+    context::CliConfig,
+    generate::run_generate,
+    glob_files::match_glob_files,
+    stdio::{print_error_line, write_stdout},
 };
 
 mod builtins;
@@ -52,6 +59,7 @@ mod load_plugins;
 mod output;
 mod plugin_host;
 mod schema_loader;
+mod stdio;
 #[cfg(test)]
 mod tests;
 
@@ -100,7 +108,12 @@ fn run_cli(args: Vec<String>) -> i32 {
         Ok(args) => args,
         // This includes `--help`.
         Err(err) => {
-            let _ = err.print();
+            let message = err.render().to_string();
+            if err.use_stderr() {
+                print_error_line(message.trim_end());
+            } else {
+                let _ = write_stdout(message.as_bytes());
+            }
             return err.exit_code();
         }
     };
@@ -111,19 +124,21 @@ fn run_cli(args: Vec<String>) -> i32 {
     drop(session);
     let code = report_result(res, &file_store, &mut output);
 
-    match output_format {
+    let written = match output_format {
         OutputFormat::Human => {
             output.human_output(&file_store);
+            Ok(())
         }
-        OutputFormat::Json => {
-            output.json_output(&file_store);
-        }
-        OutputFormat::Rdjson => {
-            output.rdjson_output(&file_store);
+        OutputFormat::Json => output.json_output(&file_store),
+        OutputFormat::Rdjson => output.rdjson_output(&file_store),
+    };
+    match written {
+        Ok(()) => code,
+        Err(err) => {
+            print_error_line(&format!("Failed to write output: {err}"));
+            1
         }
     }
-
-    code
 }
 
 /// Adds the result of running CLI to the output.

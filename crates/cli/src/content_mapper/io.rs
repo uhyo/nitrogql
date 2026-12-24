@@ -1,16 +1,28 @@
 //! Stdio connection to TypeScript.
 
-use std::io::{ErrorKind, Read, Write, stdin, stdout};
+use std::{
+    sync::mpsc::{Receiver, channel},
+    thread::{sleep, spawn},
+    time::Duration,
+};
 
 use super::framing::{MessageReader, header};
+use crate::stdio::{read_stdin, write_stdout};
 
 /// Connection to TypeScript.
-#[derive(Default)]
 pub struct Connection {
     reader: MessageReader,
+    input: Receiver<Vec<u8>>,
 }
 
 impl Connection {
+    pub fn open() -> Self {
+        Connection {
+            reader: MessageReader::default(),
+            input: start_reading(),
+        }
+    }
+
     /// Receives the next JSON-RPC message.
     /// Returns None if the connection is closed.
     pub fn receive(&mut self) -> Option<String> {
@@ -18,46 +30,62 @@ impl Connection {
             if let Some(message) = self.reader.next_message() {
                 return Some(message);
             }
-            let chunk = read_chunk()?;
+            let chunk = self.input.recv().ok()?;
             self.reader.push(&chunk);
         }
     }
 
     /// Sends a JSON-RPC message.
     pub fn send(&mut self, message: &str) {
-        write(&[header(message).as_bytes(), message.as_bytes()]);
-    }
-}
-
-/// Reads the next chunk of input.
-/// Returns None if the input is closed.
-fn read_chunk() -> Option<Vec<u8>> {
-    // Blocking is fine, as there is no other work to do while waiting for a message.
-    let mut buffer = vec![0; 64 * 1024];
-    loop {
-        match stdin().read(&mut buffer) {
-            Ok(0) => return None,
-            Ok(len) => {
-                buffer.truncate(len);
-                return Some(buffer);
-            }
-            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-            Err(err) => {
-                log::error!("Failed to read stdin: {err}");
-                return None;
-            }
+        let data = [header(message).as_bytes(), message.as_bytes()].concat();
+        if let Err(err) = write_stdout(&data) {
+            log::error!("Failed to write stdout: {err}");
         }
     }
 }
 
-/// Writes given parts to the output in order.
-fn write(parts: &[&[u8]]) {
-    let mut stdout = stdout().lock();
-    let result = parts
-        .iter()
-        .try_for_each(|part| stdout.write_all(part))
-        .and_then(|()| stdout.flush());
-    if let Err(err) = result {
-        log::error!("Failed to write stdout: {err}");
+/// Reads stdin in another thread and returns its chunks.
+///
+/// This notices that TypeScript has closed the connection even while the content mapper is waiting
+/// for a config file that never finishes, or for TypeScript to read the output.
+/// Otherwise the process could stay alive forever.
+fn start_reading() -> Receiver<Vec<u8>> {
+    let (sender, receiver) = channel();
+    spawn(move || {
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            match read_stdin(&mut buffer) {
+                Ok(0) => break,
+                Ok(len) => {
+                    if sender.send(buffer[..len].to_vec()).is_err() {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    log::error!("Failed to read stdin: {err}");
+                    break;
+                }
+            }
+        }
+        // The content mapper finishes by itself when it has handled the remaining messages.
+        drop(sender);
+        sleep(EXIT_TIMEOUT);
+        exit_immediately();
+    });
+    receiver
+}
+
+/// Time to handle the remaining messages after the connection is closed.
+const EXIT_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Exits without waiting for other threads.
+/// `process.exit` of Node.js waits for workers, which may be blocked by writing to stderr.
+fn exit_immediately() -> ! {
+    #[cfg(unix)]
+    // Safety: this does not run anything else in this process.
+    unsafe {
+        libc::_exit(0)
     }
+    #[cfg(not(unix))]
+    std::process::exit(0)
 }

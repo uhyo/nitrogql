@@ -42,7 +42,7 @@ const DIAGNOSTIC_SOURCE: &str = "nitrogql";
 pub fn run_content_mapper() {
     logger::init_logger();
     colored::control::set_override(false);
-    let mut connection = io::Connection::default();
+    let mut connection = io::Connection::open();
     let mut server = Server::default();
     while let Some(message) = connection.receive() {
         if let Some(response) = server.handle_message(&message) {

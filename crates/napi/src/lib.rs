@@ -77,8 +77,9 @@ impl NodeHost for JsHost {
     }
 }
 
-/// Makes stdio blocking, as the CLI expects.
+/// Makes stdio blocking, as `println!` of dependencies (the logger enabled by `RUST_LOG`) expects.
 /// Node.js makes pipes non-blocking if something initializes `process.stdin` and others.
+/// This can happen later too, so the CLI itself does not rely on this.
 #[cfg(unix)]
 fn make_stdio_blocking() {
     for fd in [libc::STDIN_FILENO, libc::STDOUT_FILENO, libc::STDERR_FILENO] {

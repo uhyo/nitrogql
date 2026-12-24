@@ -17,11 +17,12 @@ const mapperScript = fileURLToPath(
 
 /**
  * Starts the content mapper in given directory and returns a client for it.
+ * `stderr` is the `stdio` option for stderr.
  */
-export function startMapper(cwd) {
+export function startMapper(cwd, { stderr = "inherit" } = {}) {
   const child = spawn(process.execPath, [mapperScript], {
     cwd,
-    stdio: ["pipe", "pipe", "inherit"],
+    stdio: ["pipe", "pipe", stderr],
   });
   /** @type {Map<number, (response: any) => void>} */
   const pending = new Map();

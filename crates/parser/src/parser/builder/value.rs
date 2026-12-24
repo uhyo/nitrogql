@@ -97,7 +97,7 @@ pub fn build_string_value(pair: Pair<Rule>, file: usize) -> StringValue {
             let (mid, _) = end.split_at(end.len() - 3);
             StringValue {
                 position,
-                value: mid.into(),
+                value: decode_block_string_value(mid),
             }
         }
         Rule::NormalStringValue => StringValue {
@@ -106,6 +106,41 @@ pub fn build_string_value(pair: Pair<Rule>, file: usize) -> StringValue {
                 .unwrap_or_else(|_| unreachable!("escape sequences are checked before building")),
         },
         rule => panic!("Unexpected rule as a child of StringValue: {:?}", rule),
+    }
+}
+
+/// Returns the value of a block string from the raw text between its delimiters.
+/// See `BlockStringValue()` in the GraphQL specification.
+fn decode_block_string_value(raw: &str) -> String {
+    let raw = raw
+        .replace("\\\"\"\"", "\"\"\"")
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let indent = |line: &str| line.len() - line.trim_start_matches([' ', '\t']).len();
+    let is_blank = |line: &str| indent(line) == line.len();
+
+    // The first line does not count towards the common indentation.
+    let common_indent = raw
+        .split('\n')
+        .skip(1)
+        .filter(|line| !is_blank(line))
+        .map(indent)
+        .min()
+        .unwrap_or(0);
+    let lines: Vec<&str> = raw
+        .split('\n')
+        .enumerate()
+        .map(|(i, line)| match i {
+            0 => line,
+            _ => line.get(common_indent..).unwrap_or(""),
+        })
+        .collect();
+
+    let first = lines.iter().position(|line| !is_blank(line));
+    let last = lines.iter().rposition(|line| !is_blank(line));
+    match (first, last) {
+        (Some(first), Some(last)) => lines[first..=last].join("\n"),
+        _ => String::new(),
     }
 }
 
