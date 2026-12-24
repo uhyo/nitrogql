@@ -18,12 +18,16 @@ const mapperScript = fileURLToPath(
 /**
  * Starts the content mapper in given directory and returns a client for it.
  * `execArgv` is passed to Node.js. `env` is added to environment variables.
+ * `stderr` is the `stdio` option for stderr.
  */
-export function startMapper(cwd, { execArgv = [], env = {} } = {}) {
+export function startMapper(
+  cwd,
+  { execArgv = [], env = {}, stderr = "inherit" } = {},
+) {
   const child = spawn(process.execPath, [...execArgv, mapperScript], {
     cwd,
     env: { ...process.env, ...env },
-    stdio: ["pipe", "pipe", "inherit"],
+    stdio: ["pipe", "pipe", stderr],
   });
   /** @type {Map<number, (response: any) => void>} */
   const pending = new Map();

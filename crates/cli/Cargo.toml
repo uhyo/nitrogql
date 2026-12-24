@@ -40,6 +40,9 @@ simple_logger = "5.2.0"
 typed-arena = "2.0.2"
 self_cell = "1.3.0"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 futures = "0.3.32"
 insta = "1.48.0"

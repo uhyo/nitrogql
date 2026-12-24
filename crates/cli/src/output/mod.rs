@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{io, path::PathBuf};
 
 use json_writer::JSONObjectWriter;
 
@@ -7,7 +7,10 @@ mod file_kind;
 pub use file_kind::{InputFileKind, OutputFileKind};
 use nitrogql_error::{PositionedError, print_positioned_error};
 
-use crate::file_store::FileStore;
+use crate::{
+    file_store::FileStore,
+    stdio::{print_error_line, write_stdout},
+};
 
 /// Struct that keeps track of all outputs.
 pub struct CliOutput {
@@ -54,39 +57,41 @@ impl CliOutput {
                     InputFileKind::Operation => false,
                 });
             if !schema_errors.is_empty() {
-                eprintln!(
+                print_error_line(&format!(
                     "Found {} error{} in schema:",
                     schema_errors.len(),
                     if schema_errors.len() > 1 { "s" } else { "" }
-                );
+                ));
                 for (_, error) in schema_errors {
-                    eprintln!("{}", print_positioned_error(&error, file_store));
+                    print_error_line(&print_positioned_error(&error, file_store).to_string());
                 }
-                eprintln!();
+                print_error_line("");
             }
             if !operation_errors.is_empty() {
-                eprintln!(
+                print_error_line(&format!(
                     "Found {} error{} in operations:",
                     operation_errors.len(),
                     if operation_errors.len() > 1 { "s" } else { "" }
-                );
+                ));
                 for (_, error) in operation_errors {
-                    eprintln!("{}", print_positioned_error(&error, file_store));
+                    print_error_line(&print_positioned_error(&error, file_store).to_string());
                 }
-                eprintln!();
+                print_error_line("");
             }
         }
         if let Some((command_name, error)) = self.command_error {
             match command_name {
-                Some(command_name) => eprintln!("Error in command '{command_name}':\n{error}"),
-                None => eprintln!("Error:\n{error}"),
+                Some(command_name) => {
+                    print_error_line(&format!("Error in command '{command_name}':\n{error}"));
+                }
+                None => print_error_line(&format!("Error:\n{error}")),
             }
         }
     }
 
     /// Output with JSON format.
-    pub fn json_output(self, file_store: &FileStore) {
-        println!("{}", self.json_string(file_store));
+    pub fn json_output(self, file_store: &FileStore) -> io::Result<()> {
+        write_stdout(format!("{}\n", self.json_string(file_store)).as_bytes())
     }
 
     /// Returns output in json format.
@@ -137,8 +142,8 @@ impl CliOutput {
     }
 
     /// Output in rdjson format.
-    pub fn rdjson_output(self, file_store: &FileStore) {
-        println!("{}", self.rdjson_string(file_store));
+    pub fn rdjson_output(self, file_store: &FileStore) -> io::Result<()> {
+        write_stdout(format!("{}\n", self.rdjson_string(file_store)).as_bytes())
     }
 
     /// Returns output in rdjson format.

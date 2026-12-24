@@ -11,6 +11,7 @@ use crate::error::CliError;
 use crate::file_store::{FileKind, FileStore};
 use crate::output::{CliOutput, OutputFileKind};
 use crate::schema_loader::LoadedSchema;
+use crate::stdio::print_error_line;
 use nitrogql_config_file::{Config, GenerateMode};
 use nitrogql_error::Result;
 use nitrogql_printer::{
@@ -269,7 +270,7 @@ pub fn run_generate(mut context: CliContext) -> Result<CliContext> {
                     buffers,
                 )?;
             }
-            eprintln!("'generate' finished");
+            print_error_line("'generate' finished");
             Ok(CliContext::SchemaResolved {
                 config,
                 schema,

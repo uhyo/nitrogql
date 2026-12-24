@@ -634,6 +634,7 @@ dependencies = [
  "insta",
  "itertools",
  "json-writer",
+ "libc",
  "log",
  "lru",
  "nitrogql-ast",
