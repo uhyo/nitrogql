@@ -1,6 +1,6 @@
 ---
-source: parser/src/tests/mod.rs
-expression: "print_graphql(parse_type_system_document(\"\n                enum Ehh { E H h }\n                \\\"This\\\\nis\\\\nenum\\\" enum EEE {\n                    E @desc(message: \\\"Hello\\\")\n                    E2 @desc(message: null)\n                    E3 @desc(message: false)\n                }\n\n                extend enum Ehh { EEEEE, EEEE, \\\"heyhey\\\" EEE }\n                extend enum EEE @eeeee\n                \").unwrap())"
+source: crates/parser/src/tests/mod.rs
+expression: "print_graphql(parse_type_system_document(\"\n                enum Ehh { E H h }\n                \\\"This\\\\nis\\\\nenum\\\" enum EEE {\n                    E @desc(message: \\\"Hello\\\")\n                    E2 @desc(message: null)\n                    E3 @desc(message: false)\n                }\n\n                extend enum Ehh { EEEEE, EEEE, \\\"heyhey\\\" EEE }\n                extend enum EEE @eeeee\n                \",\n0).unwrap())"
 ---
 enum Ehh {
   E
@@ -8,9 +8,11 @@ enum Ehh {
   h
 }
 
-"""This
+"""
+This
 is
-enum"""
+enum
+"""
 enum EEE {
   E @desc(message: "Hello")
   E2 @desc(message: null)
@@ -25,5 +27,3 @@ extend enum Ehh {
 }
 
 extend enum EEE @eeeee
-
-
