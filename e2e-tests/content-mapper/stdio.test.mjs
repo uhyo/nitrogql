@@ -88,7 +88,7 @@ describe("stdio", () => {
   /** @type {import("node:child_process").ChildProcess | undefined} */
   let child;
   beforeEach(async () => {
-    await rm(projectUrl, { recursive: true, force: true });
+    await rm(projectUrl, { recursive: true, force: true, maxRetries: 10 });
     await mkdir(projectUrl, { recursive: true });
     await writeFile(new URL("tsconfig.json", projectUrl), "{}\n");
     await writeFile(
@@ -98,12 +98,17 @@ describe("stdio", () => {
     await writeFile(configFile, config);
   });
   afterEach(async () => {
-    child?.kill();
+    // Windows does not let us remove the project directory until the process has exited.
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const exit = once(child, "exit");
+      child.kill();
+      await exit;
+    }
     child = undefined;
     await killSharingProcess();
   });
   after(async () => {
-    await rm(projectUrl, { recursive: true, force: true });
+    await rm(projectUrl, { recursive: true, force: true, maxRetries: 10 });
   });
 
   /**
