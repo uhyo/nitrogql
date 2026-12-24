@@ -124,4 +124,25 @@ client.close();
     await setTimeout(500);
     expect(await text(child.stderr)).toBe("x".repeat(1024 * 1024) + "\n");
   });
+
+  it("does not fail if stderr is closed", async () => {
+    const child = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        `
+const { getCommandClient } = await import(${JSON.stringify(
+          new URL("command/commandClient.js", dist).href,
+        )});
+const client = getCommandClient();
+console.log(await client.run('process.stdout.write("log"); export default "done";'));
+client.close();
+`,
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    child.stderr.destroy();
+    expect(await text(child.stdout)).toBe("done\n");
+  });
 });

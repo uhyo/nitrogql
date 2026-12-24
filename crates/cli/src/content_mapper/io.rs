@@ -6,6 +6,8 @@
 //! Both builds frame messages here.
 
 use super::framing::{MessageReader, header};
+#[cfg(not(target_os = "wasi"))]
+use crate::stdio::{read_stdin, write_stdout};
 
 #[cfg(target_os = "wasi")]
 #[link(wasm_import_module = "nitrogql_helper/content_mapper")]
@@ -18,12 +20,21 @@ unsafe extern "C" {
 }
 
 /// Connection to TypeScript.
-#[derive(Default)]
 pub struct Connection {
     reader: MessageReader,
+    #[cfg(not(target_os = "wasi"))]
+    input: std::sync::mpsc::Receiver<Vec<u8>>,
 }
 
 impl Connection {
+    pub fn open() -> Self {
+        Connection {
+            reader: MessageReader::default(),
+            #[cfg(not(target_os = "wasi"))]
+            input: start_reading(),
+        }
+    }
+
     /// Receives the next JSON-RPC message.
     /// Returns None if the connection is closed.
     pub async fn receive(&mut self) -> Option<String> {
@@ -31,9 +42,26 @@ impl Connection {
             if let Some(message) = self.reader.next_message() {
                 return Some(message);
             }
-            let chunk = read_chunk().await?;
+            let chunk = self.read_chunk().await?;
             self.reader.push(&chunk);
         }
+    }
+
+    /// Reads the next chunk of input.
+    /// Returns None if the input is closed.
+    #[cfg(target_os = "wasi")]
+    async fn read_chunk(&self) -> Option<Vec<u8>> {
+        let ticket = nitrogql_async_runtime::issue_ticket();
+        unsafe { read_input(ticket.id.into()) };
+        ticket.await.ok()
+    }
+
+    /// Reads the next chunk of input.
+    /// Returns None if the input is closed.
+    #[cfg(not(target_os = "wasi"))]
+    async fn read_chunk(&self) -> Option<Vec<u8>> {
+        // Blocking is fine, as there is no other work to do while waiting for a message.
+        self.input.recv().ok()
     }
 
     /// Sends a JSON-RPC message.
@@ -42,37 +70,53 @@ impl Connection {
     }
 }
 
-/// Reads the next chunk of input.
-/// Returns None if the input is closed.
-#[cfg(target_os = "wasi")]
-async fn read_chunk() -> Option<Vec<u8>> {
-    let ticket = nitrogql_async_runtime::issue_ticket();
-    unsafe { read_input(ticket.id.into()) };
-    ticket.await.ok()
-}
-
-/// Reads the next chunk of input.
-/// Returns None if the input is closed.
+/// Reads stdin in another thread and returns its chunks.
+///
+/// This notices that TypeScript has closed the connection even while the content mapper is waiting
+/// for a config file that never finishes, or for TypeScript to read the output.
+/// Otherwise the process could stay alive forever.
 #[cfg(not(target_os = "wasi"))]
-async fn read_chunk() -> Option<Vec<u8>> {
-    use std::io::{ErrorKind, Read, stdin};
-
-    // Blocking is fine, as there is no other work to do while waiting for a message.
-    let mut buffer = vec![0; 64 * 1024];
-    loop {
-        match stdin().read(&mut buffer) {
-            Ok(0) => return None,
-            Ok(len) => {
-                buffer.truncate(len);
-                return Some(buffer);
-            }
-            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-            Err(err) => {
-                log::error!("Failed to read stdin: {err}");
-                return None;
+fn start_reading() -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            match read_stdin(&mut buffer) {
+                Ok(0) => break,
+                Ok(len) => {
+                    if sender.send(buffer[..len].to_vec()).is_err() {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    log::error!("Failed to read stdin: {err}");
+                    break;
+                }
             }
         }
+        // The content mapper finishes by itself when it has handled the remaining messages.
+        drop(sender);
+        std::thread::sleep(EXIT_TIMEOUT);
+        exit_immediately();
+    });
+    receiver
+}
+
+/// Time to handle the remaining messages after the connection is closed.
+#[cfg(not(target_os = "wasi"))]
+const EXIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Exits without waiting for other threads.
+/// `process.exit` of Node.js waits for workers, which may be blocked by writing to stderr.
+#[cfg(not(target_os = "wasi"))]
+fn exit_immediately() -> ! {
+    #[cfg(unix)]
+    // Safety: this does not run anything else in this process.
+    unsafe {
+        libc::_exit(0)
     }
+    #[cfg(not(unix))]
+    std::process::exit(0)
 }
 
 /// Writes given parts to the output in order.
@@ -86,14 +130,7 @@ fn write(parts: &[&[u8]]) {
 /// Writes given parts to the output in order.
 #[cfg(not(target_os = "wasi"))]
 fn write(parts: &[&[u8]]) {
-    use std::io::{Write, stdout};
-
-    let mut stdout = stdout().lock();
-    let result = parts
-        .iter()
-        .try_for_each(|part| stdout.write_all(part))
-        .and_then(|()| stdout.flush());
-    if let Err(err) = result {
+    if let Err(err) = write_stdout(&parts.concat()) {
         log::error!("Failed to write stdout: {err}");
     }
 }
