@@ -550,6 +550,10 @@ impl GraphQLPrinter for SchemaExtension<'_> {
         for d in self.directives.iter() {
             d.print_graphql(writer);
         }
+        if self.definitions.is_empty() {
+            writer.write("\n");
+            return;
+        }
         writer.write("{\n");
         writer.indent();
         for (operation_type, name) in self.definitions.iter() {

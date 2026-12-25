@@ -521,6 +521,27 @@ mod definition {
     }
 
     #[test]
+    fn printed_definitions_without_body() {
+        for source in [
+            "type A\n",
+            "interface A\n",
+            "union A\n",
+            "enum A\n",
+            "input A\n",
+            "extend schema @a\n",
+            "extend scalar A @a\n",
+            "extend type A @a\n",
+            "extend interface A @a\n",
+            "extend union A @a\n",
+            "extend enum A @a\n",
+            "extend input A @a\n",
+        ] {
+            let printed = print_graphql(parse_type_system_document(source, 0).unwrap());
+            assert_eq!(printed.trim_end(), source.trim_end());
+        }
+    }
+
+    #[test]
     fn comments() {
         assert_snapshot!(print_graphql(
             parse_type_system_document(

@@ -12,7 +12,11 @@ impl<'a> Builder<'a> {
     pub fn imports(&self, comments: &[Span]) -> Result<Vec<ImportDefinition<'a>>> {
         let mut imports = vec![];
         for &comment in comments {
-            let mut tokens = self.import_tokens(comment);
+            let content = self.text(comment)[1..].trim_start_matches(' ');
+            if !content.starts_with("import") {
+                continue;
+            }
+            let mut tokens = import_tokens(content, comment.end - content.len() as u32);
             let Some((targets, path)) = self.import(&mut tokens) else {
                 continue;
             };
@@ -53,31 +57,6 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Returns tokens of a comment if it starts with `import`.
-    fn import_tokens(&self, comment: Span) -> impl Iterator<Item = ImportToken<'a>> {
-        let content = self.text(comment)[1..].trim_start_matches(' ');
-        let content = if content.starts_with("import") {
-            content
-        } else {
-            ""
-        };
-        let content_start = comment.end - content.len() as u32;
-        Lexer::new(content)
-            .map(|token| match token {
-                Ok(token) => (Some(token.kind()), token.data(), token.index()),
-                // `*` is not a token of GraphQL.
-                Err(error) => {
-                    let index = error.index();
-                    (None, &content[index..index + error.data().len()], index)
-                }
-            })
-            .filter(|(kind, ..)| !kind.is_some_and(is_ignored))
-            .map(move |(kind, text, index)| {
-                let start = content_start + index as u32;
-                (kind, text, Span::new(start, start + text.len() as u32))
-            })
-    }
-
     pub fn misplaced_import(&self, import: &ImportDefinition) -> ParseError {
         ParseError {
             position: import.position,
@@ -89,3 +68,21 @@ impl<'a> Builder<'a> {
 
 /// A token in `#import`. The kind is `None` if it is not a token of GraphQL.
 type ImportToken<'a> = (Option<TokenKind>, &'a str, Span);
+
+/// Returns tokens in the content of a comment, which starts at given offset of the source.
+fn import_tokens(content: &str, start: u32) -> impl Iterator<Item = ImportToken<'_>> {
+    Lexer::new(content)
+        .map(|token| match token {
+            Ok(token) => (Some(token.kind()), token.data(), token.index()),
+            // `*` is not a token of GraphQL.
+            Err(error) => {
+                let index = error.index();
+                (None, &content[index..index + error.data().len()], index)
+            }
+        })
+        .filter(|(kind, ..)| !kind.is_some_and(is_ignored))
+        .map(move |(kind, text, index)| {
+            let start = start + index as u32;
+            (kind, text, Span::new(start, start + text.len() as u32))
+        })
+}
