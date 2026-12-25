@@ -43,6 +43,36 @@ struct Entry<'src> {
     content: Option<(OperationDocument<'src>, OperationExtension<'src>)>,
 }
 
+/// An operation file that is parsed, but not in a set yet.
+pub struct ParsedOperationFile<'src> {
+    path: PathBuf,
+    file_index: usize,
+    content: Result<(OperationDocument<'src>, OperationExtension<'src>), ParseFileError>,
+}
+
+enum ParseFileError {
+    Syntax(PositionedError),
+    Extension(PositionedError),
+}
+
+impl<'src> ParsedOperationFile<'src> {
+    /// Parses a file and resolves its extensions.
+    /// `file_index` is recorded in positions of the parsed document.
+    pub fn parse(path: &Path, source: &'src str, file_index: usize) -> Self {
+        let content = parse_operation_document(source, file_index)
+            .map_err(|err| ParseFileError::Syntax(err.into()))
+            .and_then(|document| {
+                resolve_operation_extensions(document)
+                    .map_err(|err| ParseFileError::Extension(err.into()))
+            });
+        Self {
+            path: path.to_owned(),
+            file_index,
+            content,
+        }
+    }
+}
+
 /// A successfully loaded file in an operation set.
 #[derive(Debug, Clone, Copy)]
 pub struct OperationFile<'a, 'src> {
@@ -71,30 +101,36 @@ impl<'src> OperationSet<'src> {
         Self::default()
     }
 
-    /// Adds a file to the set.
+    /// Parses a file and adds it to the set.
     /// `file_index` is recorded in positions of the parsed document.
-    /// If the file cannot be parsed or has invalid extensions, the error is collected
-    /// and the file is not available for resolution.
     /// Adding a file that is already in the set has no effect.
     pub fn add_file(&mut self, path: &Path, source: &'src str, file_index: usize) {
-        let normalized = normalize_path(path);
+        if !self.contains(path) {
+            self.add_parsed_file(ParsedOperationFile::parse(path, source, file_index));
+        }
+    }
+
+    /// Adds a parsed file to the set.
+    /// If it could not be parsed or has invalid extensions, the error is collected
+    /// and the file is not available for resolution.
+    /// Adding a file that is already in the set has no effect.
+    pub fn add_parsed_file(&mut self, file: ParsedOperationFile<'src>) {
+        let normalized = normalize_path(&file.path);
         if self.by_path.contains_key(&normalized) {
             return;
         }
-        let content = match parse_operation_document(source, file_index) {
-            Err(err) => {
-                self.syntax_errors.push(err.into());
+        let content = match file.content {
+            Ok(content) => Some(content),
+            Err(ParseFileError::Syntax(err)) => {
+                self.syntax_errors.push(err);
                 None
             }
-            Ok(document) => match resolve_operation_extensions(document) {
-                Err(err) => {
-                    self.errors.push(err.into());
-                    None
-                }
-                Ok(content) => Some(content),
-            },
+            Err(ParseFileError::Extension(err)) => {
+                self.errors.push(err);
+                None
+            }
         };
-        self.push_entry(normalized, path.to_owned(), file_index, content);
+        self.push_entry(normalized, file.path, file.file_index, content);
     }
 
     fn push_entry(
