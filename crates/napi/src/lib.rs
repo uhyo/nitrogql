@@ -15,7 +15,6 @@ use napi::{
     threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode},
 };
 use napi_derive::napi;
-use nitrogql_async_runtime::run_blocking;
 use nitrogql_config_file::{NodeHost, set_node_host};
 
 /// The allocator of musl makes the CLI about 1.5 times slower than on glibc.
@@ -117,7 +116,7 @@ pub fn start(
         .stack_size(8 * 1024 * 1024)
         .spawn(move || {
             // 101 is the exit code of Rust programs that panicked.
-            let code = catch_unwind(|| run_blocking(nitrogql_cli::run(args))).unwrap_or(101);
+            let code = catch_unwind(|| nitrogql_cli::run(args)).unwrap_or(101);
             let _ = stdout().flush();
             on_exit.call(code, ThreadsafeFunctionCallMode::NonBlocking);
         })?;

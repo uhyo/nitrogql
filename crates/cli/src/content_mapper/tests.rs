@@ -5,7 +5,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use futures::executor::block_on;
 use insta::assert_snapshot;
 use serde_json::json;
 
@@ -32,11 +31,7 @@ fn setup(name: &str, files: &[(&str, &str)]) -> PathBuf {
 }
 
 fn open(root: &Path) -> Project {
-    block_on(Project::open(
-        &root.join("tsconfig.json"),
-        &MapperOptions::default(),
-        None,
-    ))
+    Project::open(&root.join("tsconfig.json"), &MapperOptions::default(), None)
 }
 
 fn transform_file<'a>(project: &'a Project, root: &Path, path: &str) -> TransformResult<'a> {
@@ -272,13 +267,13 @@ fn config_file_option() {
         "schema: ../schema/*.graphql\ndocuments: ../app/**/*.graphql\n",
     );
     let root = setup("config_file_option", &files);
-    let project = block_on(Project::open(
+    let project = Project::open(
         &root.join("tsconfig.json"),
         &MapperOptions {
             config_file: Some("./config/nitrogql.yaml".into()),
         },
         None,
-    ));
+    );
     let result = transform_file(&project, &root, "app/operation.graphql");
     assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
     assert_eq!(project.root_dir, root.join("config"));
@@ -289,13 +284,13 @@ fn schema_not_specified() {
     let mut files = default_files();
     files[1] = ("config/nitrogql.yaml", "documents: ../app/**/*.graphql\n");
     let root = setup("schema_not_specified", &files);
-    let project = block_on(Project::open(
+    let project = Project::open(
         &root.join("tsconfig.json"),
         &MapperOptions {
             config_file: Some("./config/nitrogql.yaml".into()),
         },
         None,
-    ));
+    );
     assert!(project.schema().is_err());
     // The config file was loaded, so it is the root and is watched.
     assert_eq!(project.root_dir, root.join("config"));
@@ -311,13 +306,7 @@ fn invalid_config() {
     let options = MapperOptions {
         config_file: Some("./config/nitrogql.yaml".into()),
     };
-    let open = |previous| {
-        block_on(Project::open(
-            &root.join("tsconfig.json"),
-            &options,
-            previous,
-        ))
-    };
+    let open = |previous| Project::open(&root.join("tsconfig.json"), &options, previous);
     let project = open(None);
     let result = transform_file(&project, &root, "app/operation.graphql");
     assert_eq!(result.diagnostics.len(), 1);
@@ -606,11 +595,11 @@ query GetId {
 }
 
 fn reopen(root: &Path, previous: Project) -> Project {
-    block_on(Project::open(
+    Project::open(
         &root.join("tsconfig.json"),
         &MapperOptions::default(),
         Some(previous),
-    ))
+    )
 }
 
 /// Whether the schema module is already printed,
@@ -738,7 +727,7 @@ fn closed_projects_are_bounded() {
             }),
             None => json!({ "projectHandle": handle }),
         };
-        block_on(server.handle(method, params)).unwrap();
+        server.handle(method, params).unwrap();
         server
             .closed_project
             .as_ref()
@@ -769,7 +758,7 @@ fn response_serialization() {
     let root = setup("response_serialization", &default_files());
     let mut server = Server::default();
     let mut request = |method: &str, params: serde_json::Value| {
-        let result = block_on(server.handle(method, params));
+        let result = server.handle(method, params);
         serde_json::to_string(&JsonRpcResponse::new(&json!(1), result)).unwrap()
     };
     assert_eq!(
@@ -806,7 +795,7 @@ fn response_serialization() {
 fn invalid_messages() {
     let mut server = Server::default();
     let mut respond = |message: &str| {
-        let response = block_on(server.handle_message(message)).expect("responds");
+        let response = server.handle_message(message).expect("responds");
         let response: serde_json::Value = serde_json::from_str(&response).unwrap();
         (response["id"].clone(), response["error"]["code"].clone())
     };
@@ -829,7 +818,7 @@ fn invalid_messages() {
         (json!("a"), json!(-32601))
     );
     assert_eq!(
-        block_on(server.handle_message(r#"{"jsonrpc":"2.0","method":"unknown"}"#)),
+        server.handle_message(r#"{"jsonrpc":"2.0","method":"unknown"}"#),
         None
     );
 }
@@ -924,11 +913,11 @@ fn benchmark() {
     let mut project = Some(measure("open project", || open(&root)));
     // TypeScript closes and reopens the project when a watched file changes.
     measure("reopen project", || {
-        project = Some(block_on(Project::open(
+        project = Some(Project::open(
             &root.join("tsconfig.json"),
             &MapperOptions::default(),
             project.take(),
-        )));
+        ));
     });
     let project = project.unwrap();
 

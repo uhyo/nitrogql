@@ -32,9 +32,9 @@ export default function GettingStarted() {
 
         <h3 id="is-nitrogql-fast">Is nitrogql fast?</h3>
         <p>
-          Yes. nitrogql is written in Rust and is compiled to WebAssembly,
-          running on Node.js&apos; WASM runtime. Often Node.js startup time is
-          longer than the time it takes to generate types.
+          Yes. nitrogql is written in Rust, and its CLI is a native addon. Often
+          Node.js startup time is longer than the time it takes to generate
+          types.
         </p>
 
         <h3 id="does-nitrogql-support-graphql-code-embedded-in-typescript">

@@ -1,36 +1,45 @@
-// Runs nitrogql as a Node.js addon. Shared by the entry points in `bin`.
+// Runs nitrogql, which is a Node.js addon. Shared by the entry points in `bin`.
 
 import { createRequire } from "node:module";
 
 // Do not import `node:process`, as it initializes `process.stdin` and others.
 // They make pipes non-blocking, while the addon uses stdio by itself.
-const { arch, env, platform } = process;
+const { arch, platform } = process;
 
 const require = createRequire(import.meta.url);
 
+const { version } = require("../package.json");
+
 /**
  * Loads the addon for the current platform.
- * It is in an optional dependency of this package, so it may not be installed.
+ * It is in an optional dependency of this package.
  */
 function loadAddon() {
-  const defaultPackage = `@nitrogql/cli-${platform}-${arch}`;
-  const muslPackage = `${defaultPackage}-musl`;
-  let packageName = defaultPackage;
-  if (platform === "linux" && isInstalled(muslPackage)) {
+  let packageName = `@nitrogql/cli-${platform}-${arch}`;
+  if (platform === "linux") {
     // Some package managers install both. Do not rely on the wrong one failing to
     // load, as the glibc addon loads on musl if a compatibility layer is installed.
-    if (!isInstalled(defaultPackage) || !usesGlibc()) {
+    const muslPackage = `${packageName}-musl`;
+    const onlyGlibc = isInstalled(packageName) && !isInstalled(muslPackage);
+    if (!onlyGlibc && !usesGlibc()) {
       packageName = muslPackage;
     }
   }
-  if (!isInstalled(packageName)) {
-    return undefined;
-  }
   try {
+    const installed = require(`${packageName}/package.json`).version;
+    if (installed !== version) {
+      throw new Error(
+        `${packageName} is ${installed}, but ${version} is needed`,
+      );
+    }
     return require(`${packageName}/nitrogql.node`);
-  } catch {
-    // For example, the system has an older glibc than the addon needs.
-    return undefined;
+  } catch (error) {
+    // The rest of the message is a list of files that required the package.
+    const [message] = error.message.split("\n");
+    console.error(`Failed to load the native addon of nitrogql: ${message}
+Make sure that optional dependencies are installed, and that node_modules is not copied from another platform.
+nitrogql supports macOS, Linux and Windows on arm64 and x64.`);
+    process.exit(1);
   }
 }
 
@@ -43,8 +52,7 @@ function loadAddon() {
  */
 function isInstalled(packageName) {
   try {
-    const { version } = require(`${packageName}/package.json`);
-    return version === require("../package.json").version;
+    return require(`${packageName}/package.json`).version === version;
   } catch {
     return false;
   }
@@ -61,15 +69,11 @@ function usesGlibc() {
 
 /**
  * Runs nitrogql with given arguments, and exits when it finishes.
- * Returns false if the addon is not available. The caller should run the wasm module then.
  *
  * @param {readonly string[]} args Command-line arguments, without the program name.
  */
 export function runNative(args) {
-  const addon = env.NITROGQL_DISABLE_NATIVE ? undefined : loadAddon();
-  if (addon === undefined) {
-    return false;
-  }
+  const addon = loadAddon();
 
   // Runs config files and schemas written in JavaScript.
   /** @type {import("@nitrogql/core/commandClient.js").CommandClient | undefined} */
@@ -111,5 +115,4 @@ export function runNative(args) {
   addon.start(["nitrogql", ...args], handleRequest, (code) =>
     process.exit(code),
   );
-  return true;
 }

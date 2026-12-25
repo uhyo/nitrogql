@@ -102,7 +102,7 @@ client.close();
   });
 
   it("waits for a slow reader if stderr is non-blocking", async () => {
-    // The process has this pipe non-blocking when nitrogql runs as a wasm module.
+    // Something in the process may make it non-blocking.
     const child = spawn(
       process.execPath,
       [

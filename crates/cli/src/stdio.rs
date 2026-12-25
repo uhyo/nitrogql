@@ -7,7 +7,7 @@
 //! - The pipe is full (or empty for stdin) and non-blocking. Any process that shares the pipe
 //!   can make it so at any time. Node.js does it when `process.stdout` and others are used.
 
-use std::io::{self, ErrorKind, Write, stderr, stdout};
+use std::io::{self, ErrorKind, Read, Write, stderr, stdin, stdout};
 
 /// Writes to stdout.
 pub fn write_stdout(data: &[u8]) -> io::Result<()> {
@@ -25,16 +25,12 @@ pub fn print_error_line(line: &str) {
 }
 
 /// Reads from stdin. Returns 0 if it is closed.
-#[cfg(not(target_os = "wasi"))]
 pub fn read_stdin(buffer: &mut [u8]) -> io::Result<usize> {
-    use std::io::{Read, stdin};
-
     retry(Stream::Stdin, || stdin().read(buffer))
 }
 
 #[derive(Clone, Copy)]
 enum Stream {
-    #[cfg(not(target_os = "wasi"))]
     Stdin,
     Stdout,
     Stderr,

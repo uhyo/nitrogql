@@ -5,8 +5,4 @@
 
 import { runNative } from "../lib/run-native.mjs";
 
-if (!runNative(["content-mapper"])) {
-  // Loaded only when needed, as it takes time.
-  const { runContentMapper } = await import("../lib/run-wasm.mjs");
-  await runContentMapper();
-}
+runNative(["content-mapper"]);
