@@ -1,7 +1,7 @@
 use std::{borrow::Cow, io, path::Path};
 
 use nitrogql_ast::base::HasPos;
-use nitrogql_utils::relative_path;
+use nitrogql_utils::{path_to_slash, relative_path};
 
 use self::{mapping_writer::MappingWriter, name_mapper::NameMapper};
 
@@ -145,11 +145,7 @@ pub fn print_source_map_json(
 ) -> io::Result<()> {
     let sources = source_files
         .iter()
-        .map(|path| relative_path(file, path))
-        .collect::<Vec<_>>();
-    let sources = sources
-        .iter()
-        .map(|path| path.to_string_lossy())
+        .map(|path| path_to_slash(&relative_path(file, path)))
         .collect::<Vec<_>>();
 
     let mut json_writer = JSONObjectWriter::new(buffer);

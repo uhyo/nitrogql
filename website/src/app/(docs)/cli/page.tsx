@@ -150,12 +150,26 @@ export default function CLIUsage() {
   }
 }`}</Highlight>
 
+        <h3 id="native-addon">Native addon</h3>
+        <p>
+          On macOS (arm64, x64), Linux with glibc (arm64, x64) and Windows
+          (x64), the CLI runs as a native Node.js addon, which is installed as
+          an optional dependency of <code>@nitrogql/cli</code>. On other
+          platforms, or if the optional dependency is not installed, the CLI
+          runs as a WebAssembly module, which does the same but is slower.
+        </p>
+        <p>
+          Set the <code>NITROGQL_DISABLE_NATIVE</code> environment variable to{" "}
+          <code>1</code> to always use the WebAssembly module.
+        </p>
+
         <h3 id="notes-on-file-system-access">Notes on file system access</h3>
         <p>
-          Due to the security nature of WASI, the CLI cannot access files
-          outside the current directory by default. To allow access to files
-          outside the current directory, use a <code>NITROGQL_FS_SCOPE</code>{" "}
-          environment variable.
+          This section applies only when the CLI runs as a WebAssembly module.
+          Due to the security nature of WASI, it cannot access files outside the
+          current directory by default. To allow access to files outside the
+          current directory, use a <code>NITROGQL_FS_SCOPE</code> environment
+          variable.
         </p>
         <Highlight language="bash">{`NITROGQL_FS_SCOPE=../ npx nitrogql check --config-file ../graphql.config.yaml`}</Highlight>
       </main>

@@ -12,7 +12,7 @@ use nitrogql_operation_set::OperationSet;
 use nitrogql_plugin::Plugin;
 use nitrogql_semantics::{OperationExtension, ast_to_type_system, resolve_schema_extensions};
 
-use crate::{output::InputFileKind, schema_loader::LoadedSchema};
+use crate::{output::InputFileKind, schema_loader::LoadedSchema, stdio::print_error_line};
 
 use super::{CliContext, error::CliError};
 
@@ -35,7 +35,7 @@ pub fn run_check(context: CliContext) -> Result<CliContext> {
             match result {
                 CheckImplOutput::Ok { schema, operations } => {
                     info!("Check succeeded");
-                    eprintln!("'check' finished");
+                    print_error_line("'check' finished");
                     Ok(CliContext::SchemaResolved {
                         schema: *schema,
                         operations,

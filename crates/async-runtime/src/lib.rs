@@ -1,3 +1,8 @@
+use std::{
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
+
 use runtime::Runtime;
 
 mod runtime;
@@ -24,4 +29,13 @@ where
 /// Drive the runtime until there is no more work to do.
 pub fn drive() {
     RUNTIME.with(|runtime| runtime.drive());
+}
+
+/// Runs a future that never waits, and returns its output.
+/// The native build blocks instead of waiting, so this can run it.
+pub fn run_blocking<F: std::future::Future>(future: F) -> F::Output {
+    match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(output) => output,
+        Poll::Pending => unreachable!("only the wasm build waits for futures"),
+    }
 }

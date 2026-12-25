@@ -2,6 +2,8 @@ use std::str::FromStr;
 
 use log::{LevelFilter, Log, Metadata, Record};
 
+use crate::stdio::print_error_line;
+
 /// Logger that writes to stderr, as stdout is used for communication with TypeScript.
 struct StderrLogger;
 
@@ -13,7 +15,7 @@ impl Log for StderrLogger {
     }
     fn log(&self, record: &Record) {
         if self.enabled(record.metadata()) {
-            eprintln!("[{}] {}", record.level(), record.args());
+            print_error_line(&format!("[{}] {}", record.level(), record.args()));
         }
     }
     fn flush(&self) {}

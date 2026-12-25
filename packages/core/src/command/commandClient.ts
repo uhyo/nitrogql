@@ -1,6 +1,7 @@
 import { Worker } from "node:worker_threads";
 import { once } from "node:events";
 import path from "node:path";
+import { writeToStderr } from "./stderr.js";
 import { typeScriptExecArgv } from "../typeStripping.js";
 
 export type CommandClient = {
@@ -10,8 +11,8 @@ export type CommandClient = {
    */
   run: (command: string) => Promise<unknown>;
   /**
-   * Starts a session. Commands in a session share one worker, even in
-   * isolated mode, so that modules imported by one command are not loaded
+   * Starts a session. Commands in a session share one worker, so
+   * that modules imported by one command are not loaded
    * again by the next.
    * Sessions can be nested; the session lasts until the outermost one ends.
    */
@@ -23,51 +24,25 @@ export type CommandClient = {
   close: () => void;
 };
 
-export type CommandClientOptions = {
-  /**
-   * Whether to run each command in a new worker, unless it is in a session.
-   * A worker caches the modules it imports, so a shared worker returns stale
-   * results after a config or schema file is changed. Long-running processes
-   * such as the content mapper need this, while one-shot commands save the
-   * startup time of workers by sharing one.
-   * The content mapper loads a project in a session, so that the files
-   * of a project are loaded by one worker, and loaded again on reopen.
-   */
-  isolated?: boolean;
-};
-
-export function getCommandClient({
-  isolated = false,
-}: CommandClientOptions = {}): CommandClient {
-  if (!isolated) {
-    const w = startWorker();
-    w.on("error", (error) => {
-      console.error(error);
-    });
-    w.on("exit", () => {
-      console.error("Worker exited");
-    });
-    return {
-      run: (command: string) => runCommand(w, command),
-      // Every command shares the worker anyway.
-      beginSession: () => {},
-      endSession: () => {},
-      close: () => {
-        w.terminate();
-      },
-    };
-  }
+/**
+ * Creates a client that runs each command in a new worker, unless it is in a session.
+ * A worker caches the modules it imports, so a shared worker returns stale
+ * results after a config or schema file is changed.
+ * The content mapper loads a project in a session, so that the files
+ * of a project are loaded by one worker, and loaded again on reopen.
+ */
+export function getCommandClient(): CommandClient {
   const workers = new Set<Worker>();
   let sessionDepth = 0;
   /**
    * Worker of the current session, started by the first command in it.
    */
   let sessionWorker: Worker | undefined;
-  const startIsolatedWorker = () => {
+  const startNewWorker = () => {
     const w = startWorker();
     workers.add(w);
     w.on("error", (error) => {
-      console.error(error);
+      writeToStderr(`${error instanceof Error ? error.stack : error}\n`);
     });
     w.once("exit", () => {
       workers.delete(w);
@@ -81,10 +56,10 @@ export function getCommandClient({
   return {
     run: async (command: string) => {
       if (sessionDepth > 0) {
-        sessionWorker ??= startIsolatedWorker();
+        sessionWorker ??= startNewWorker();
         return runCommand(sessionWorker, command);
       }
-      const w = startIsolatedWorker();
+      const w = startNewWorker();
       try {
         return await runCommand(w, command);
       } finally {
@@ -120,6 +95,10 @@ function startWorker(): Worker {
       DATA_URL_RESOLUTION_BASE: path.join(process.cwd(), "__entrypoint__"),
     },
     execArgv: ["--no-warnings", ...typeScriptExecArgv()],
+    // The worker writes to stderr by itself (see `server.ts`). Otherwise these
+    // would initialize `process.stdout` and `process.stderr` in this thread.
+    stdout: true,
+    stderr: true,
   });
 }
 

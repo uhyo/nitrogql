@@ -8,8 +8,8 @@
 use std::{collections::HashMap, path::Path};
 
 use log::{debug, error};
-use nitrogql_config_file::stop_node;
 use nitrogql_error::ErrorCode;
+use nitrogql_utils::path_to_slash;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -42,23 +42,12 @@ const DIAGNOSTIC_SOURCE: &str = "nitrogql";
 pub async fn run_content_mapper() {
     logger::init_logger();
     colored::control::set_override(false);
-    let mut connection = io::Connection::default();
+    let mut connection = io::Connection::open();
     let mut server = Server::default();
     while let Some(message) = connection.receive().await {
         if let Some(response) = server.handle_message(&message).await {
             connection.send(&response);
         }
-    }
-    stop_node();
-}
-
-/// Returns given path in the form TypeScript uses, i.e. with forward slashes even on Windows.
-fn ts_path(path: &Path) -> String {
-    let path = path.to_string_lossy();
-    if cfg!(windows) {
-        path.replace('\\', "/")
-    } else {
-        path.into_owned()
     }
 }
 
@@ -153,7 +142,7 @@ impl Server {
             watched_files: project
                 .watched_files
                 .iter()
-                .map(|path| ts_path(path))
+                .map(|path| path_to_slash(path))
                 .collect(),
             option_diagnostics,
         };
