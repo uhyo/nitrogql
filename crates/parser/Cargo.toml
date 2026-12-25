@@ -8,8 +8,7 @@ edition = "2024"
 [dependencies]
 nitrogql-ast = { path = "../ast" }
 nitrogql-error = { path = "../error" }
-pest = "2.8.6"
-pest_derive = "2.8.6"
+oxc-graphql-parser = "0.0.11"
 thiserror = "2.0.18"
 
 [dev-dependencies]
