@@ -105,10 +105,15 @@ export async function convert({
     // trap and hide the original error.
     if (sharedLoader === loaderPromise) {
       task?.free();
-      const log = shared.loader.getLog();
-      if (log !== undefined) {
-        console.debug(log);
-      }
+    }
+    let log: string | undefined;
+    try {
+      log = shared.loader.getLog();
+    } catch {
+      // The loader is broken.
+    }
+    if (log !== undefined) {
+      console.debug(log);
     }
   }
 }
