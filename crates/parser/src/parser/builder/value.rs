@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use nitrogql_ast::{
     value::{
         Arguments, BooleanValue, EnumValue, FloatValue, IntValue, ListValue, NullValue,
@@ -119,10 +121,13 @@ impl<'a> Builder<'a> {
 /// Returns the value of a block string from the raw text between its delimiters.
 /// See `BlockStringValue()` in the GraphQL specification.
 fn decode_block_string_value(raw: &str) -> String {
-    let raw = raw
-        .replace("\\\"\"\"", "\"\"\"")
-        .replace("\r\n", "\n")
-        .replace('\r', "\n");
+    let mut raw = Cow::Borrowed(raw);
+    if raw.contains('\\') {
+        raw = raw.replace("\\\"\"\"", "\"\"\"").into();
+    }
+    if raw.contains('\r') {
+        raw = raw.replace("\r\n", "\n").replace('\r', "\n").into();
+    }
     let indent = |line: &str| line.len() - line.trim_start_matches([' ', '\t']).len();
     let is_blank = |line: &str| indent(line) == line.len();
 
@@ -134,21 +139,29 @@ fn decode_block_string_value(raw: &str) -> String {
         .map(indent)
         .min()
         .unwrap_or(0);
-    let lines: Vec<&str> = raw
-        .split('\n')
-        .enumerate()
-        .map(|(i, line)| match i {
+
+    let mut value = String::with_capacity(raw.len());
+    // Length of `value` without blank lines at the end
+    let mut len = 0;
+    for (i, line) in raw.split('\n').enumerate() {
+        let is_blank = is_blank(line);
+        // Blank lines at the beginning are removed, too.
+        if is_blank && len == 0 {
+            continue;
+        }
+        if len > 0 {
+            value.push('\n');
+        }
+        value.push_str(match i {
             0 => line,
             _ => line.get(common_indent..).unwrap_or(""),
-        })
-        .collect();
-
-    let first = lines.iter().position(|line| !is_blank(line));
-    let last = lines.iter().rposition(|line| !is_blank(line));
-    match (first, last) {
-        (Some(first), Some(last)) => lines[first..=last].join("\n"),
-        _ => String::new(),
+        });
+        if !is_blank {
+            len = value.len();
+        }
     }
+    value.truncate(len);
+    value
 }
 
 /// Returns the value of a string from the raw text between its quotes.
