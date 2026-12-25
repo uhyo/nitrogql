@@ -13,19 +13,50 @@ const require = createRequire(import.meta.url);
  * It is in an optional dependency of this package, so it may not be installed.
  */
 function loadAddon() {
-  const packageName = `@nitrogql/cli-${platform}-${arch}`;
-  try {
-    // If the right version failed to install, another version that belongs to
-    // another copy of @nitrogql/cli may be found.
-    const { version } = require(`${packageName}/package.json`);
-    if (version !== require("../package.json").version) {
-      return undefined;
+  const defaultPackage = `@nitrogql/cli-${platform}-${arch}`;
+  const muslPackage = `${defaultPackage}-musl`;
+  let packageName = defaultPackage;
+  if (platform === "linux" && isInstalled(muslPackage)) {
+    // Some package managers install both. Do not rely on the wrong one failing to
+    // load, as the glibc addon loads on musl if a compatibility layer is installed.
+    if (!isInstalled(defaultPackage) || !usesGlibc()) {
+      packageName = muslPackage;
     }
-    // This fails if, for example, the addon is for glibc but the system uses musl.
-    return require(`${packageName}/nitrogql.node`);
-  } catch {
+  }
+  if (!isInstalled(packageName)) {
     return undefined;
   }
+  try {
+    return require(`${packageName}/nitrogql.node`);
+  } catch {
+    // For example, the system has an older glibc than the addon needs.
+    return undefined;
+  }
+}
+
+/**
+ * Returns whether the right version of given package is installed.
+ * If it failed to install, another version that belongs to another copy of
+ * @nitrogql/cli may be found.
+ *
+ * @param {string} packageName
+ */
+function isInstalled(packageName) {
+  try {
+    const { version } = require(`${packageName}/package.json`);
+    return version === require("../package.json").version;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns whether Node.js runs on glibc. This takes several milliseconds.
+ */
+function usesGlibc() {
+  // Otherwise the report may look up host names of open connections.
+  process.report.excludeNetwork = true;
+  return process.report.getReport().header.glibcVersionRuntime !== undefined;
 }
 
 /**

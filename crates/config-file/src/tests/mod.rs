@@ -7,6 +7,15 @@ mod name;
 mod r#type;
 
 #[test]
+fn parse_empty_config() {
+    for config in ["", "# comment", "null"] {
+        let config = parse_config(config).unwrap();
+        assert!(config.schema.is_empty());
+        assert!(config.operations.is_empty());
+    }
+}
+
+#[test]
 fn parse_schema_and_documents() {
     let config = r#"
 schema: schema.graphql

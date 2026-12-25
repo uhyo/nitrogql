@@ -62,3 +62,17 @@ cargo build -p nitrogql-napi
 ```
 
 Remove `node_modules/@nitrogql/cli-*` to go back to the WASM file.
+
+#### Adding a package for a new platform
+
+`publish.yaml` publishes with [trusted publishing](https://docs.npmjs.com/trusted-publishers), which can only be configured for packages that already exist on npm. So before the first release that includes a new `@nitrogql/cli-*` package, publish a placeholder and configure it:
+
+```sh
+package=@nitrogql/cli-linux-x64
+dir=$(mktemp -d)
+echo "{ \"name\": \"$package\", \"version\": \"0.0.0\" }" > "$dir/package.json"
+npm publish "$dir" --access public
+npm trust github "$package" --file publish.yaml --repo uhyo/nitrogql --allow-publish
+```
+
+Otherwise `publish.yaml` fails at that package, before it publishes `@nitrogql/cli`. The names of all packages are in `NATIVE_PACKAGES` in `publish.yaml`.

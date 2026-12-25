@@ -31,13 +31,24 @@ jobs:
             runner: ubuntu-24.04-arm
             build-image: quay.io/pypa/manylinux_2_28_aarch64
             test-image: node:22-bullseye-slim
+          - target: linux-arm64-musl
+            runner: ubuntu-24.04-arm
+            build-image: alpine:3.20
+            test-image: node:22-alpine
           - target: linux-x64
             runner: ubuntu-latest
             build-image: quay.io/pypa/manylinux_2_28_x86_64
             test-image: node:22-bullseye-slim
+          - target: linux-x64-musl
+            runner: ubuntu-latest
+            build-image: alpine:3.20
+            test-image: node:22-alpine
+          # Do not require the Visual C++ runtime to be installed.
+          - target: win32-arm64
+            runner: windows-11-arm
+            rustflags: -C target-feature=+crt-static
           - target: win32-x64
             runner: windows-latest
-            # Do not require the Visual C++ runtime to be installed.
             rustflags: -C target-feature=+crt-static
     runs-on: ${{ matrix.runner }}
     defaults:
@@ -68,7 +79,7 @@ jobs:
           # the container runs as root
           sudo chown -R "$USER" target
       - name: make package
-        run: node build/build-native-package.mjs target/release target/npm
+        run: node build/build-native-package.mjs target/release target/npm ${{ endsWith(matrix.target, '-musl') && '--musl' || '' }}
       - name: run the addon
         run: |
           code='require(process.argv[1]).start(["nitrogql", "check"], () => {}, (code) => process.exit(code))'

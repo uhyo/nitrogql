@@ -2,19 +2,20 @@
 
 // Script to make the npm package that contains the native addon of the CLI
 // for the current platform.
-// Usage: build-native-package.mjs <directory of the built library> <directory to put the package in>
+// Usage: build-native-package.mjs <directory of the built library> <directory to put the package in> [--musl]
 
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { arch, argv, exit, platform } from "node:process";
 
-const [libraryDir, outDir] = argv.slice(2);
+const [libraryDir, outDir, muslFlag] = argv.slice(2);
 if (libraryDir === undefined || outDir === undefined) {
   console.error(
-    "Usage: build-native-package.mjs <library directory> <output directory>",
+    "Usage: build-native-package.mjs <library directory> <output directory> [--musl]",
   );
   exit(1);
 }
+const isMusl = muslFlag === "--musl";
 
 const libraryNames = {
   darwin: "libnitrogql_napi.dylib",
@@ -27,7 +28,7 @@ const { version } = JSON.parse(
 );
 
 // `packages/cli/lib/run-native.mjs` looks for the addon by these names.
-const target = `${platform}-${arch}`;
+const target = `${platform}-${arch}${isMusl ? "-musl" : ""}`;
 const addonName = "nitrogql.node";
 
 const packageJson = {
@@ -48,7 +49,7 @@ const packageJson = {
   files: [addonName],
   os: [platform],
   cpu: [arch],
-  ...(platform === "linux" && { libc: ["glibc"] }),
+  ...(platform === "linux" && { libc: [isMusl ? "musl" : "glibc"] }),
 };
 
 const packageDir = join(outDir, `cli-${target}`);
