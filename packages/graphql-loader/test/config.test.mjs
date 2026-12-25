@@ -243,3 +243,10 @@ test("an invalid config file is reported and does not break later builds", async
     defaultExport,
   );
 });
+
+test("an invalid `configFile` option is reported", async () => {
+  await assert.rejects(
+    compile(createCompiler({ a: 123 })),
+    /argument must be of type string/,
+  );
+});

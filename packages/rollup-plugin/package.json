@@ -29,7 +29,6 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@nitrogql/core": "2.1.0",
     "@nitrogql/loader-core": "2.1.0",
     "@rollup/pluginutils": "^5.0.2"
   }

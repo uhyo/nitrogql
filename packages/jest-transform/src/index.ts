@@ -7,7 +7,12 @@ import type {
   TransformOptions,
 } from "@jest/transform";
 import { executeConfigFileSync } from "@nitrogql/core";
-import { compile, type Loader } from "@nitrogql/loader-core";
+import {
+  compile,
+  configFileIsJS,
+  isBrokenLoaderError,
+  type Loader,
+} from "@nitrogql/loader-core";
 
 export type TransformerConfig = {
   /**
@@ -246,24 +251,6 @@ const createTransformer: TransformerCreator<
 export default {
   createTransformer,
 };
-
-/**
- * Returns whether given error, thrown by a call to the loader,
- * means that the loader can no longer be used.
- */
-function isBrokenLoaderError(error: unknown): boolean {
-  return (
-    // a trap, e.g. a panic in the Rust code
-    error instanceof WebAssembly.RuntimeError ||
-    // a stack overflow (e.g. on deeply nested selections), which aborts
-    // the Rust code halfway and makes later calls trap
-    error instanceof RangeError
-  );
-}
-
-function configFileIsJS(configFile: string) {
-  return /\.[cm]?[jt]s$/.test(configFile);
-}
 
 /**
  * Cache of executed JS config files, keyed by path.
