@@ -76,11 +76,18 @@ impl<'a> Builder<'a> {
                     definitions: self.root_operations(def.root_operations),
                 })
             }
-            Raw::SchemaExtension(def) => Def::SchemaExtension(SchemaExtension {
-                position: self.pos(def.span),
-                directives: self.directives(def.directives)?,
-                definitions: self.root_operations(def.root_operations),
-            }),
+            Raw::SchemaExtension(def) => {
+                // The parser accepts `{}` after directives, which end with a name or `)`.
+                if def.root_operations.is_empty() && self.text(def.span).ends_with('}') {
+                    let message = "expected Root Operation Type Definition";
+                    return Err(self.error(def.span, message));
+                }
+                Def::SchemaExtension(SchemaExtension {
+                    position: self.pos(def.span),
+                    directives: self.directives(def.directives)?,
+                    definitions: self.root_operations(def.root_operations),
+                })
+            }
             Raw::Directive(def) => Def::DirectiveDefinition(self.directive_definition(def)?),
             Raw::ScalarType(def) => {
                 let keyword = keyword(def.description.as_deref());

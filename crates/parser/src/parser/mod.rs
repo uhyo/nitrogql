@@ -53,11 +53,11 @@ pub fn parse_operation_document(
     let allocator = Allocator::default();
     let ast = parse(&allocator, document);
     let builder = Builder::new(document, file);
-    let imports = builder.imports(ast.comments());
+    let imports = builder.imports(ast.comments())?;
     if let Some(error) = ast.errors().next() {
         // A document only with `#import` is not empty, though it is to the parser,
         // which regards them as comments.
-        let is_empty = ast.document().span.start as usize == document.len();
+        let is_empty = error.is_eof() && ast.document().span.start as usize == document.len();
         if !(is_empty && !imports.is_empty()) {
             return Err(builder.syntax_error(error));
         }
@@ -74,11 +74,11 @@ pub fn parse_type_system_document(
     let allocator = Allocator::default();
     let ast = parse(&allocator, document);
     let builder = Builder::new(document, file);
+    if let Some(import) = builder.imports(ast.comments())?.first() {
+        return Err(builder.misplaced_import(import));
+    }
     if let Some(error) = ast.errors().next() {
         return Err(builder.syntax_error(error));
-    }
-    if let Some(import) = builder.imports(ast.comments()).first() {
-        return Err(builder.misplaced_import(import));
     }
     builder.type_system_document(ast.document())
 }

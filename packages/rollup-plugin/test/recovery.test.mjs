@@ -86,6 +86,7 @@ test("a broken loader is replaced when files are converted concurrently", async 
   write("breaking.graphql", breakingSource);
   await assert.rejects(
     build(["valid0", "valid1", "breaking", "valid2", "valid3"]),
+    /unreachable/,
   );
   await build(["valid0", "valid1", "valid2", "valid3", "valid4"]);
 });

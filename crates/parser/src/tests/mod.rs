@@ -287,8 +287,10 @@ mod import_syntax {
             #import *, B from "./b.graphql""#;
         let doc = parse_operation_document(source, 0).unwrap();
         assert_eq!(doc.definitions.len(), 2);
-        // The description is not followed by a definition.
-        assert!(parse_operation_document(&format!("{source}\n\"description\""), 0).is_err());
+        for rest in ["\"description\"", "\"unclosed", "?", "é"] {
+            let source = format!("{source}\n{rest}");
+            assert!(parse_operation_document(&source, 0).is_err(), "{rest}");
+        }
     }
 
     #[test]
@@ -918,6 +920,11 @@ mod errors {
                 "expected Root Operation Type Definition",
             ),
             (
+                "extend schema @a {}",
+                "extend schema @a {}",
+                "expected Root Operation Type Definition",
+            ),
+            (
                 "type T { a(): Int }",
                 "()",
                 "expected an Argument Definition",
@@ -958,6 +965,25 @@ mod errors {
     }
 
     #[test]
+    fn text_after_import() {
+        for (rest, text) in [
+            (";", ";"),
+            ("query Q { a }", "query"),
+            ("#import B from \"./b.graphql\"", ""),
+        ] {
+            let source = format!("#import A from \"./a.graphql\" {rest}\n{{ a }}");
+            let result = parse_operation_document(&source, 0);
+            if text.is_empty() {
+                // The rest is a comment.
+                assert_eq!(result.unwrap().definitions.len(), 2);
+            } else {
+                let message = "expected the end of the line after `#import`";
+                check(&source, result, text, message);
+            }
+        }
+    }
+
+    #[test]
     fn misplaced_imports() {
         let import = "#import Foo from \"./foo.graphql\"";
         let message = "`#import` can only be used in the top level of an operation document";
@@ -968,12 +994,13 @@ mod errors {
             import,
             message,
         );
-        let source = format!("{import}\nscalar A");
-        check(
-            &source,
-            parse_type_system_document(&source, 0),
-            import,
-            message,
-        );
+        for source in [import.to_owned(), format!("{import}\nscalar A")] {
+            check(
+                &source,
+                parse_type_system_document(&source, 0),
+                import,
+                message,
+            );
+        }
     }
 }

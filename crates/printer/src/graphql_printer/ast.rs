@@ -395,7 +395,9 @@ impl GraphQLPrinter for TypeDefinition<'_> {
                     writer.write(" ");
                     d.print_graphql(writer);
                 }
-                writer.write(" =");
+                if !def.members.is_empty() {
+                    writer.write(" =");
+                }
                 for f in def.members.iter() {
                     writer.write(" | ");
                     f.print_graphql(writer);
@@ -632,7 +634,9 @@ impl GraphQLPrinter for TypeExtension<'_> {
                     writer.write(" ");
                     d.print_graphql(writer);
                 }
-                writer.write(" =");
+                if !def.members.is_empty() {
+                    writer.write(" =");
+                }
                 for f in def.members.iter() {
                     writer.write(" | ");
                     f.print_graphql(writer);

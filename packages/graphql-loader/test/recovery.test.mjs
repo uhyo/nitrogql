@@ -121,11 +121,24 @@ test("a broken loader is replaced when files are converted concurrently", async 
     "valid2",
     "valid3",
   ]);
-  assert.ok(errors.length >= 1);
+  assert.match(errors.join("\n"), /unreachable/);
   assert.deepEqual(
     await build(["valid0", "valid1", "valid2", "valid3", "valid4"]),
     [],
   );
+});
+
+test("deeply nested selections do not break the loader", async () => {
+  write("valid.graphql", valid);
+  write("deep.graphql", "{ a ".repeat(100_000) + "}".repeat(100_000));
+  assert.deepEqual(await build(["valid"]), []);
+  const instanceCount = instances.length;
+
+  const errors = await build(["deep"]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /Parse error: parser recursion limit reached/);
+  assert.deepEqual(await build(["valid"]), []);
+  assert.equal(instances.length, instanceCount);
 });
 
 test("tasks are freed when the conversion fails", async () => {
