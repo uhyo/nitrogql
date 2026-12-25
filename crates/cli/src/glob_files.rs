@@ -71,10 +71,12 @@ impl Walk<'_> {
     fn run(&self) -> Vec<PathBuf> {
         let mut paths = vec![];
         if is_hidden_entry(self.root) {
-            return paths;
-        }
-        // `**` matches the root, too.
-        if self.matcher.is_match(PathBuf::new()) {
+            // As in `globmatch`, a hidden symbolic link is skipped, but not what is in it.
+            if !self.root.is_symlink() {
+                return paths;
+            }
+        } else if self.matcher.is_match(PathBuf::new()) {
+            // `**` matches the root, too.
             paths.push(self.root.to_owned());
         }
         let mut dirs = vec![(self.root.to_owned(), 0)];
@@ -91,8 +93,13 @@ impl Walk<'_> {
         let queue = Mutex::new(Queue { dirs, reading: 0 });
         let changed = Condvar::new();
         thread::scope(|scope| {
+            // If a thread cannot be started, go on with the ones that are there.
             let others: Vec<_> = (1..threads)
-                .map(|_| scope.spawn(|| self.read_queued_dirs(&queue, &changed)))
+                .map_while(|_| {
+                    thread::Builder::new()
+                        .spawn_scoped(scope, || self.read_queued_dirs(&queue, &changed))
+                        .ok()
+                })
                 .collect();
             paths.extend(self.read_queued_dirs(&queue, &changed));
             for thread in others {
@@ -342,6 +349,29 @@ mod tests {
             ("./app/**", 721),
             ("./app/*/*", 100),
             ("./app/**/*.graphql", 0),
+        ] {
+            let paths = match_glob_files(&root, &[glob]).unwrap();
+            assert_eq!(paths.len(), count, "{glob}");
+            assert_eq!(paths, matched_by_globmatch(&root, &[glob]), "{glob}");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn matches_files_in_linked_directories() {
+        let root = setup("linked_directories", &["a/x.gql", "a/b/y.gql"]);
+        for link in ["link", ".link"] {
+            std::os::unix::fs::symlink("a", root.join(link)).unwrap();
+        }
+        for (glob, count) in [
+            ("./link/*.gql", 1),
+            ("./.link/*.gql", 1),
+            ("./link/**", 4),
+            // without the hidden link itself
+            ("./.link/**", 3),
+            // Links below the root are not followed.
+            ("./**/*.gql", 2),
         ] {
             let paths = match_glob_files(&root, &[glob]).unwrap();
             assert_eq!(paths.len(), count, "{glob}");
