@@ -1,6 +1,6 @@
 {
   "name": "@nitrogql/core",
-  "version": "2.2.0-beta.0",
+  "version": "2.2.0",
   "description": "GraphQL + TypeScript toolchain",
   "repository": {
     "type": "git",
@@ -34,7 +34,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@nitrogql/esbuild-register": "2.2.0-beta.0",
+    "@nitrogql/esbuild-register": "2.2.0",
     "esbuild": "0.x"
   },
   "devDependencies": {
