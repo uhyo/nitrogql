@@ -22,10 +22,7 @@ sourcemap-writer = { path = "../sourcemap-writer" }
 graphql-builtins = { path = "../builtins" }
 graphql-type-system = { path = "../type-system" }
 json-writer = "0.4.0"
-lru = "0.18.0"
 anyhow = "1.0.102"
-pest = "2.8.6"
-pest_derive = "2.8.6"
 thiserror = "2.0.18"
 clap = { version ="4.6.1", default-features = false, features = ["std", "help", "usage", "error-context", "suggestions", "derive"] }
 globmatch = "0.3.1"
