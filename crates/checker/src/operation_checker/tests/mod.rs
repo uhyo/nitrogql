@@ -1230,6 +1230,63 @@ mod imports {
     }
 }
 
+mod list_literals {
+    use nitrogql_parser::parse_operation_document;
+    use nitrogql_semantics::ast_to_type_system;
+
+    use super::{parse_to_type_system_document, test_check};
+
+    /// Returns whether the query is accepted.
+    fn accepts(source: &str) -> bool {
+        let schema = ast_to_type_system(&parse_to_type_system_document(
+            "
+            input Input { list: [Int!] }
+            type Query {
+                list(arg: [Int]): Int
+                nonNullItems(arg: [Int!]): Int
+                nonNullList(arg: [Int]!): Int
+                nested(arg: [[Int]]): Int
+                inputs(arg: [Input!]): Int
+            }
+            ",
+        ));
+        let doc = parse_operation_document(source, 0).unwrap();
+        test_check(schema, doc).is_empty()
+    }
+
+    #[test]
+    fn single_value() {
+        assert!(accepts("{ list(arg: 1) }"));
+        assert!(accepts("{ nonNullItems(arg: 1) }"));
+        assert!(accepts("{ nonNullList(arg: 1) }"));
+        assert!(accepts("{ nested(arg: 1) }"));
+        assert!(accepts("{ nested(arg: [1, [2, 3]]) }"));
+        assert!(accepts("{ inputs(arg: { list: 1 }) }"));
+
+        assert!(!accepts("{ list(arg: \"a\") }"));
+        assert!(!accepts("{ nested(arg: [\"a\"]) }"));
+        assert!(!accepts("{ inputs(arg: { list: \"a\" }) }"));
+    }
+
+    #[test]
+    fn null() {
+        assert!(accepts("{ list(arg: null) }"));
+        assert!(accepts("{ list(arg: [null]) }"));
+        assert!(accepts("{ nonNullItems(arg: null) }"));
+        assert!(accepts("{ nested(arg: [null, [null]]) }"));
+
+        assert!(!accepts("{ nonNullItems(arg: [null]) }"));
+        assert!(!accepts("{ nonNullList(arg: null) }"));
+    }
+
+    #[test]
+    fn variables_are_not_coerced_to_lists() {
+        assert!(accepts("query ($v: [Int]) { list(arg: $v) }"));
+        assert!(accepts("query ($v: Int) { list(arg: [$v]) }"));
+        assert!(!accepts("query ($v: Int) { list(arg: $v) }"));
+    }
+}
+
 mod one_of {
     use std::borrow::Cow;
 
