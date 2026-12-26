@@ -1,12 +1,19 @@
 //! Finds files matched by globs in the config.
 
-use std::path::{Path, PathBuf, is_separator};
+use std::{
+    fs,
+    path::{Path, PathBuf, is_separator},
+    sync::{Condvar, Mutex},
+    thread,
+};
 
 use globmatch::{
-    is_hidden_entry,
+    Matcher, is_hidden_entry,
     wrappers::{build_matchers, match_paths},
 };
-use walkdir::WalkDir;
+
+/// Maximum number of threads that walk directories. More of them hardly make it faster.
+const MAX_THREADS: usize = 8;
 
 /// Returns paths of files matched by given globs, which are relative to `root`.
 /// Paths are sorted and without duplicates.
@@ -25,29 +32,131 @@ pub fn match_glob_files(root: &Path, globs: &[&str]) -> Result<Vec<PathBuf>, Str
         return Ok(match_paths(matchers, None, None).0);
     }
     let mut paths = vec![];
-    for matcher in matchers {
-        // The same walk as `globmatch` does, except for the depth limit.
-        let walk_root = PathBuf::from(matcher.root());
-        let mut walk = WalkDir::new(&walk_root);
-        if let Some(depth) = max_depth(matcher.rest()) {
-            walk = walk.max_depth(depth);
-        }
-        let entries = walk
-            .into_iter()
-            .filter_entry(|entry| !is_hidden_entry(entry.path()))
-            .flatten();
-        for entry in entries {
-            let Ok(relative) = entry.path().strip_prefix(&walk_root) else {
-                continue;
-            };
-            if matcher.is_match(relative.to_owned()) {
-                paths.push(entry.into_path());
-            }
-        }
+    for matcher in &matchers {
+        let root = PathBuf::from(matcher.root());
+        // Without a limit, the walk is the same as the one of `globmatch`.
+        let max_depth = max_depth(matcher.rest()).unwrap_or(usize::MAX);
+        let walk = Walk {
+            root: &root,
+            max_depth,
+            matcher,
+        };
+        paths.extend(walk.run());
     }
     paths.sort_unstable();
     paths.dedup();
     Ok(paths)
+}
+
+/// Walk of the directory a glob is resolved to.
+struct Walk<'a> {
+    root: &'a Path,
+    /// Number of path components below `root` that matching paths can have.
+    max_depth: usize,
+    matcher: &'a Matcher<'a, PathBuf>,
+}
+
+/// Directory to read, along with its depth below the root.
+type Dir = (PathBuf, usize);
+
+/// Directories shared by the threads of a walk.
+struct Queue {
+    dirs: Vec<Dir>,
+    /// Number of threads that are reading a directory, and can add more to `dirs`.
+    reading: usize,
+}
+
+impl Walk<'_> {
+    /// Returns matching paths in no particular order.
+    fn run(&self) -> Vec<PathBuf> {
+        let mut paths = vec![];
+        if is_hidden_entry(self.root) {
+            // As in `globmatch`, a hidden symbolic link is skipped, but not what is in it.
+            if !self.root.is_symlink() {
+                return paths;
+            }
+        } else if self.matcher.is_match(PathBuf::new()) {
+            // `**` matches the root, too.
+            paths.push(self.root.to_owned());
+        }
+        let mut dirs = vec![(self.root.to_owned(), 0)];
+        // Starting threads takes time, so do it only if there are enough directories for them.
+        while dirs.len() < MAX_THREADS {
+            let Some(dir) = dirs.pop() else {
+                return paths;
+            };
+            self.read_dir(&dir, &mut dirs, &mut paths);
+        }
+
+        // This is an error on platforms without threads.
+        let threads = thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS));
+        let queue = Mutex::new(Queue { dirs, reading: 0 });
+        let changed = Condvar::new();
+        thread::scope(|scope| {
+            // If a thread cannot be started, go on with the ones that are there.
+            let others: Vec<_> = (1..threads)
+                .map_while(|_| {
+                    thread::Builder::new()
+                        .spawn_scoped(scope, || self.read_queued_dirs(&queue, &changed))
+                        .ok()
+                })
+                .collect();
+            paths.extend(self.read_queued_dirs(&queue, &changed));
+            for thread in others {
+                paths.extend(thread.join().unwrap());
+            }
+        });
+        paths
+    }
+
+    /// Reads directories in the queue until all threads run out of them.
+    fn read_queued_dirs(&self, queue: &Mutex<Queue>, changed: &Condvar) -> Vec<PathBuf> {
+        let mut paths = vec![];
+        let mut found = vec![];
+        let mut state = queue.lock().unwrap();
+        loop {
+            if let Some(dir) = state.dirs.pop() {
+                state.reading += 1;
+                drop(state);
+                self.read_dir(&dir, &mut found, &mut paths);
+                state = queue.lock().unwrap();
+                state.dirs.append(&mut found);
+                state.reading -= 1;
+                changed.notify_all();
+            } else if state.reading > 0 {
+                state = changed.wait(state).unwrap();
+            } else {
+                return paths;
+            }
+        }
+    }
+
+    /// Reads a directory, and adds directories to read next and matching paths.
+    /// What cannot be read is ignored. Symbolic links are not followed.
+    fn read_dir(&self, (dir, depth): &Dir, dirs: &mut Vec<Dir>, paths: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let depth = depth + 1;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if is_hidden_entry(&path) {
+                continue;
+            }
+            let is_match = path
+                .strip_prefix(self.root)
+                .is_ok_and(|relative| self.matcher.is_match(relative.to_owned()));
+            if file_type.is_dir() && depth < self.max_depth {
+                dirs.push((path.clone(), depth));
+            }
+            if is_match {
+                paths.push(path);
+            }
+        }
+    }
 }
 
 /// Returns the maximum number of path components that paths matched by a given glob have,
@@ -91,8 +200,6 @@ fn max_depth(glob: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use nitrogql_utils::normalize_path;
 
     use super::*;
@@ -222,6 +329,54 @@ mod tests {
         }
         // Relative components that cannot be resolved are rejected as in `globmatch`.
         assert!(match_glob_files(&root, &["./app/missing/x/../*.graphql"]).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn matches_files_in_many_directories() {
+        let files = (0..500)
+            .map(|i| format!("app/{}/{}/x/{i}.gql", i % 20, i % 100))
+            .collect::<Vec<_>>();
+        let root = setup(
+            "many_directories",
+            &files.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        for (glob, count) in [
+            ("./app/**/*.gql", 500),
+            ("./app/*/*/x/*.gql", 500),
+            ("./app/1/**/*.gql", 25),
+            // `app`, and 20 + 100 + 100 directories in it, along with the files
+            ("./app/**", 721),
+            ("./app/*/*", 100),
+            ("./app/**/*.graphql", 0),
+        ] {
+            let paths = match_glob_files(&root, &[glob]).unwrap();
+            assert_eq!(paths.len(), count, "{glob}");
+            assert_eq!(paths, matched_by_globmatch(&root, &[glob]), "{glob}");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn matches_files_in_linked_directories() {
+        let root = setup("linked_directories", &["a/x.gql", "a/b/y.gql"]);
+        for link in ["link", ".link"] {
+            std::os::unix::fs::symlink("a", root.join(link)).unwrap();
+        }
+        for (glob, count) in [
+            ("./link/*.gql", 1),
+            ("./.link/*.gql", 1),
+            ("./link/**", 4),
+            // without the hidden link itself
+            ("./.link/**", 3),
+            // Links below the root are not followed.
+            ("./**/*.gql", 2),
+        ] {
+            let paths = match_glob_files(&root, &[glob]).unwrap();
+            assert_eq!(paths.len(), count, "{glob}");
+            assert_eq!(paths, matched_by_globmatch(&root, &[glob]), "{glob}");
+        }
         fs::remove_dir_all(&root).unwrap();
     }
 
