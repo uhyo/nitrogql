@@ -138,6 +138,11 @@ function render() {
       <h2 id="bug-fixes">Other bug fixes</h2>
       <ul>
         <li>
+          <code>nitrogql check</code> now accepts integer literals for{" "}
+          <code>ID</code> and <code>Float</code>, such as{" "}
+          <code>{"user(id: 1)"}</code>.
+        </li>
+        <li>
           Block strings (<code>{'"""'}</code>) are now processed as the GraphQL
           specification says: common indentation and blank lines at the start
           and the end are removed.
