@@ -1,18 +1,14 @@
 use nitrogql_ast::{TypeSystemOrExtensionDocument, base::Pos, operation_ext::OperationDocumentExt};
 use nitrogql_error::{ErrorCode, PositionedError};
-use pest::Parser;
-use pest_derive::Parser;
+use oxc_graphql_parser::{
+    Allocator, Parser,
+    ast::{Ast, Document, Span},
+};
 use thiserror::Error;
 
-use self::builder::{
-    build_operation_document, build_type_system_or_extension_document, check_escape_sequences,
-};
+use self::builder::Builder;
 
 mod builder;
-
-#[derive(Parser)]
-#[grammar = "parser/grammar.pest"]
-pub struct RawParser;
 
 #[derive(Error, Debug)]
 #[error("Parse error: {0}")]
@@ -30,36 +26,6 @@ impl ParseError {
     pub fn into_message(self) -> String {
         self.message
     }
-
-    fn from_pest(error: pest::error::Error<Rule>, document: &str, file: usize) -> Self {
-        // convert 1-based line and column to 0-based
-        let (line, col) = match error.line_col {
-            pest::error::LineColLocation::Pos((line, column)) => (line - 1, column - 1),
-            pest::error::LineColLocation::Span((line, column), _) => (line - 1, column - 1),
-        };
-        let span = match error.location {
-            pest::error::InputLocation::Pos(start) => start..token_end(document, start),
-            pest::error::InputLocation::Span((start, end)) => start..end,
-        };
-        let position = Pos::new(line, col, span, file);
-        let message = error.variant.message().into_owned();
-
-        ParseError { position, message }
-    }
-}
-
-/// Returns the end of the token starting at given byte offset.
-/// A token is either a name or a single character other than whitespace.
-fn token_end(document: &str, start: usize) -> usize {
-    let rest = &document[start..];
-    let is_name_char = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    match rest.chars().next() {
-        Some(c) if is_name_char(c) => {
-            start + rest.find(|c: char| !is_name_char(c)).unwrap_or(rest.len())
-        }
-        Some(c) if !c.is_whitespace() => start + c.len_utf8(),
-        _ => start,
-    }
 }
 
 impl From<ParseError> for PositionedError {
@@ -73,17 +39,30 @@ impl From<ParseError> for PositionedError {
     }
 }
 
+/// Maximum depth of nested selections, values and types.
+/// Real documents are far from it. It keeps the stack from overflowing,
+/// which aborts the process or breaks the loader until it is created again.
+const RECURSION_LIMIT: usize = 200;
+
 /// Parses an operation document.
 /// `file` is the index of the file, recorded in every `Pos` of the result.
 pub fn parse_operation_document(
     document: &str,
     file: usize,
 ) -> Result<OperationDocumentExt<'_>, ParseError> {
-    let res = RawParser::parse(Rule::ExecutableDocument, document)
-        .map_err(|error| ParseError::from_pest(error, document, file))?;
-    check_escape_sequences(&res, document, file)?;
-
-    Ok(build_operation_document(res, file))
+    let allocator = Allocator::default();
+    let ast = parse(&allocator, document);
+    let builder = Builder::new(document, file);
+    let imports = builder.imports(ast.comments())?;
+    if let Some(error) = ast.errors().next() {
+        // A document only with `#import` is not empty, though it is to the parser,
+        // which regards them as comments.
+        let is_empty = error.is_eof() && ast.document().span.start as usize == document.len();
+        if !(is_empty && !imports.is_empty()) {
+            return Err(builder.syntax_error(error));
+        }
+    }
+    builder.operation_document(ast.document(), imports)
 }
 
 /// Parses a type system document.
@@ -92,9 +71,25 @@ pub fn parse_type_system_document(
     document: &str,
     file: usize,
 ) -> Result<TypeSystemOrExtensionDocument<'_>, ParseError> {
-    let res = RawParser::parse(Rule::TypeSystemExtensionDocument, document)
-        .map_err(|error| ParseError::from_pest(error, document, file))?;
-    check_escape_sequences(&res, document, file)?;
+    let allocator = Allocator::default();
+    let ast = parse(&allocator, document);
+    let builder = Builder::new(document, file);
+    if let Some(import) = builder.imports(ast.comments())?.first() {
+        return Err(builder.misplaced_import(import));
+    }
+    if let Some(error) = ast.errors().next() {
+        return Err(builder.syntax_error(error));
+    }
+    builder.type_system_document(ast.document())
+}
 
-    Ok(build_type_system_or_extension_document(res, file))
+fn parse<'a>(allocator: &'a Allocator, source: &'a str) -> Ast<'a, Document<'a>> {
+    Parser::new(allocator, source)
+        .recursion_limit(RECURSION_LIMIT)
+        .parse()
+}
+
+/// Converts a byte range in the AST of the parser.
+fn to_range(span: Span) -> std::ops::Range<usize> {
+    span.start as usize..span.end as usize
 }

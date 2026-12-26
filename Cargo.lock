@@ -765,8 +765,7 @@ dependencies = [
  "nitrogql-ast",
  "nitrogql-error",
  "nitrogql-printer",
- "pest",
- "pest_derive",
+ "oxc-graphql-parser",
  "sourcemap-writer",
  "thiserror",
 ]
@@ -858,6 +857,35 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "oxc-graphql-parser"
+version = "0.0.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b9b42f64f3b615c2b73509d77ba8df5a17358356cf9621670761e26da65d41be"
+dependencies = [
+ "memchr",
+ "oxc_allocator",
+ "thiserror",
+]
+
+[[package]]
+name = "oxc_allocator"
+version = "0.164.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa26bf97e93ff526b3e5baf787d758de43d452225910e66c515cdafefad5d27e"
+dependencies = [
+ "allocator-api2",
+ "hashbrown",
+ "oxc_data_structures",
+ "rustc-hash",
+]
+
+[[package]]
+name = "oxc_data_structures"
+version = "0.164.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f431fde589c912b1fd157231cec903ae93156894741b0f2d24387e33b6770652"
 
 [[package]]
 name = "parking"

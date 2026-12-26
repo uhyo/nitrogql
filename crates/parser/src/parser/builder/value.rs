@@ -1,121 +1,133 @@
-use crate::parts;
+use std::borrow::Cow;
 
-use super::{Rule, base::build_variable, utils::PairExt};
-use pest::iterators::Pair;
-
-use nitrogql_ast::value::{
-    Arguments, BooleanValue, EnumValue, FloatValue, IntValue, ListValue, NullValue, ObjectValue,
-    StringValue, Value,
+use nitrogql_ast::{
+    value::{
+        Arguments, BooleanValue, EnumValue, FloatValue, IntValue, ListValue, NullValue,
+        ObjectValue, StringValue, Value,
+    },
+    variable::Variable,
 };
+use oxc_graphql_parser::ast::{self as raw, Span};
 
-/// Builds Value from given Pair for Value.
-pub fn build_value(pair: Pair<Rule>, file: usize) -> Value {
-    let pair = pair.only_child();
-    let position = pair.to_pos(file);
-    match pair.as_rule() {
-        Rule::Variable => Value::Variable(build_variable(pair, file)),
-        Rule::IntValue => Value::IntValue(IntValue {
-            position,
-            value: pair.as_str(),
-        }),
-        Rule::FloatValue => Value::FloatValue(FloatValue {
-            position,
-            value: pair.as_str(),
-        }),
-        Rule::StringValue => Value::StringValue(build_string_value(pair, file)),
-        Rule::BooleanValue => {
-            let keyword = pair.only_child();
-            Value::BooleanValue(BooleanValue {
-                position,
-                keyword: keyword.as_str(),
-                value: match keyword.as_rule() {
-                    Rule::KEYWORD_false => false,
-                    Rule::KEYWORD_true => true,
-                    rule => panic!("Unexpected rule {:?} as a child of BooleanValue", rule),
-                },
-            })
+use super::{Builder, Result};
+
+impl<'a> Builder<'a> {
+    /// Builds the value of a node with given span.
+    fn value_of(&self, node: Span, value: Option<&raw::Value>) -> Result<Value<'a>> {
+        match value {
+            Some(value) => self.value(value),
+            None => Err(self.error(node, "expected a valid Value")),
         }
-        Rule::NullValue => Value::NullValue(NullValue {
-            position,
-            keyword: pair.as_str(),
-        }),
-        Rule::EnumValue => Value::EnumValue(EnumValue {
-            position,
-            value: pair.as_str(),
-        }),
-        Rule::ListValue => {
-            let values = pair
-                .all_children(Rule::Value)
-                .into_iter()
-                .map(|pair| build_value(pair, file))
-                .collect();
-            Value::ListValue(ListValue { position, values })
-        }
-        Rule::ObjectValue => {
-            let fields = pair
-                .all_children(Rule::ObjectField)
-                .into_iter()
-                .map(|field| {
-                    let (name, value) = parts!(field, Name, Value);
-                    (name.to_ident(file), build_value(value, file))
-                })
-                .collect();
-            Value::ObjectValue(ObjectValue { position, fields })
-        }
-        rule => panic!("Unexpected rule {:?} as a child of Value", rule),
     }
-}
 
-/// Builds Arguments from given Pair for Arguments.
-pub fn build_arguments(pair: Pair<Rule>, file: usize) -> Arguments {
-    let position = pair.to_pos(file);
-    Arguments {
-        position,
-        arguments: pair
-            .all_children(Rule::Argument)
-            .into_iter()
-            .map(|pair| {
-                let (name, value) = parts!(pair, Name, Value);
-                (name.to_ident(file), build_value(value, file))
-            })
-            .collect(),
-    }
-}
-
-pub fn build_string_value(pair: Pair<Rule>, file: usize) -> StringValue {
-    let pair = pair.only_child();
-    let position = pair.to_pos(file);
-    match pair.as_rule() {
-        Rule::EmptyStringValue => StringValue {
-            position,
-            value: String::new(),
-        },
-        Rule::BlockStringValue => {
-            // multi line literal
-            let pair_str = pair.as_str();
-            let (_, end) = pair_str.split_at(3);
-            let (mid, _) = end.split_at(end.len() - 3);
-            StringValue {
+    pub fn value(&self, value: &raw::Value) -> Result<Value<'a>> {
+        let position = self.pos(value.span());
+        let text = self.text(value.span());
+        Ok(match value {
+            raw::Value::Variable(variable) => Value::Variable(self.variable(variable)),
+            raw::Value::Int(_) => Value::IntValue(IntValue {
                 position,
-                value: decode_block_string_value(mid),
+                value: text,
+            }),
+            raw::Value::Float(_) => Value::FloatValue(FloatValue {
+                position,
+                value: text,
+            }),
+            raw::Value::String(value) => Value::StringValue(self.string(value.span)),
+            raw::Value::Boolean(value) => Value::BooleanValue(BooleanValue {
+                position,
+                keyword: text,
+                value: value.value,
+            }),
+            raw::Value::Null(_) => Value::NullValue(NullValue {
+                position,
+                keyword: text,
+            }),
+            raw::Value::Enum(_) => Value::EnumValue(EnumValue {
+                position,
+                value: text,
+            }),
+            raw::Value::List(list) => Value::ListValue(ListValue {
+                position,
+                values: list
+                    .values
+                    .iter()
+                    .map(|value| self.value(value))
+                    .collect::<Result<_>>()?,
+            }),
+            raw::Value::Object(object) => Value::ObjectValue(ObjectValue {
+                position,
+                fields: object
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        let value = self.value_of(field.span, field.value.as_ref())?;
+                        Ok((self.ident(field.name.span), value))
+                    })
+                    .collect::<Result<_>>()?,
+            }),
+            raw::Value::Missing(span) => {
+                return Err(self.error(*span, "expected a valid Value"));
             }
+        })
+    }
+
+    pub fn variable(&self, variable: &raw::Variable) -> Variable<'a> {
+        Variable {
+            name: self.text(variable.name.span),
+            position: self.pos(variable.span),
         }
-        Rule::NormalStringValue => StringValue {
-            position,
-            value: decode_normal_string_value(pair)
-                .unwrap_or_else(|_| unreachable!("escape sequences are checked before building")),
-        },
-        rule => panic!("Unexpected rule as a child of StringValue: {:?}", rule),
+    }
+
+    pub fn arguments(&self, arguments: Option<&raw::Arguments>) -> Result<Option<Arguments<'a>>> {
+        let Some(arguments) = arguments else {
+            return Ok(None);
+        };
+        // The parser accepts `()`.
+        if arguments.items.is_empty() {
+            return Err(self.error(arguments.span, "expected an Argument"));
+        }
+        Ok(Some(Arguments {
+            position: self.pos(arguments.span),
+            arguments: arguments
+                .items
+                .iter()
+                .map(|argument| {
+                    let value = self.value_of(argument.span, argument.value.as_ref())?;
+                    Ok((self.ident(argument.name.span), value))
+                })
+                .collect::<Result<_>>()?,
+        }))
+    }
+
+    pub fn description(&self, description: Option<&raw::StringValue>) -> Option<StringValue> {
+        description.map(|description| self.string(description.span))
+    }
+
+    /// Builds a string value from its span, which includes the quotes.
+    pub fn string(&self, span: Span) -> StringValue {
+        let text = self.text(span);
+        let value = match text.strip_prefix("\"\"\"") {
+            Some(rest) => decode_block_string_value(&rest[..rest.len() - 3]),
+            None => decode_string_value(&text[1..text.len() - 1]),
+        };
+        StringValue {
+            position: self.pos(span),
+            value,
+        }
     }
 }
 
 /// Returns the value of a block string from the raw text between its delimiters.
 /// See `BlockStringValue()` in the GraphQL specification.
 fn decode_block_string_value(raw: &str) -> String {
-    let raw = raw
-        .replace("\\\"\"\"", "\"\"\"")
-        .replace("\r\n", "\n")
-        .replace('\r', "\n");
+    let mut raw = Cow::Borrowed(raw);
+    if raw.contains('\\') {
+        raw = raw.replace("\\\"\"\"", "\"\"\"").into();
+    }
+    if raw.contains('\r') {
+        raw = raw.replace("\r\n", "\n").replace('\r', "\n").into();
+    }
     let indent = |line: &str| line.len() - line.trim_start_matches([' ', '\t']).len();
     let is_blank = |line: &str| indent(line) == line.len();
 
@@ -127,80 +139,77 @@ fn decode_block_string_value(raw: &str) -> String {
         .map(indent)
         .min()
         .unwrap_or(0);
-    let lines: Vec<&str> = raw
-        .split('\n')
-        .enumerate()
-        .map(|(i, line)| match i {
+
+    let mut value = String::with_capacity(raw.len());
+    // Length of `value` without blank lines at the end
+    let mut len = 0;
+    for (i, line) in raw.split('\n').enumerate() {
+        let is_blank = is_blank(line);
+        // Blank lines at the beginning are removed, too.
+        if is_blank && len == 0 {
+            continue;
+        }
+        if len > 0 {
+            value.push('\n');
+        }
+        value.push_str(match i {
             0 => line,
             _ => line.get(common_indent..).unwrap_or(""),
-        })
-        .collect();
-
-    let first = lines.iter().position(|line| !is_blank(line));
-    let last = lines.iter().rposition(|line| !is_blank(line));
-    match (first, last) {
-        (Some(first), Some(last)) => lines[first..=last].join("\n"),
-        _ => String::new(),
-    }
-}
-
-/// Decodes the characters of given NormalStringValue.
-/// Returns the escape sequence that does not denote a Unicode scalar value, if any.
-pub fn decode_normal_string_value(pair: Pair<'_, Rule>) -> Result<String, Pair<'_, Rule>> {
-    let mut value = String::new();
-    let mut characters = pair.into_inner().map(|pair| pair.only_child()).peekable();
-    while let Some(pair) = characters.next() {
-        let character = match pair.as_rule() {
-            Rule::EscapedUnicodeBrace => {
-                let digits = pair.clone().only_child();
-                u32::from_str_radix(digits.as_str(), 16)
-                    .ok()
-                    .and_then(char::from_u32)
-            }
-            Rule::EscapedUnicode4 => match escaped_unicode4_value(&pair) {
-                leading @ 0xD800..=0xDBFF => {
-                    // A leading surrogate must be followed by a trailing surrogate,
-                    // and the pair denotes one character.
-                    characters
-                        .next_if(|next| {
-                            next.as_rule() == Rule::EscapedUnicode4
-                                && matches!(escaped_unicode4_value(next), 0xDC00..=0xDFFF)
-                        })
-                        .and_then(|trailing| {
-                            let trailing = escaped_unicode4_value(&trailing);
-                            char::from_u32(
-                                0x10000 + ((leading - 0xD800) << 10) + (trailing - 0xDC00),
-                            )
-                        })
-                }
-                // None for a trailing surrogate without a leading one
-                code => char::from_u32(code),
-            },
-            Rule::EscapedCharacter => Some(match pair.as_str() {
-                "\\\"" => '"',
-                "\\\\" => '\\',
-                "\\/" => '/',
-                "\\b" => '\u{0008}',
-                "\\f" => '\u{000c}',
-                "\\n" => '\n',
-                "\\r" => '\r',
-                "\\t" => '\t',
-                c => panic!("Unknown escape sequence '{}'", c),
-            }),
-            Rule::NormalStringCharacter => pair.as_str().chars().next(),
-            rule => panic!("Unexpected rule {:?}", rule),
-        };
-        match character {
-            Some(character) => value.push(character),
-            None => return Err(pair),
+        });
+        if !is_blank {
+            len = value.len();
         }
     }
-    Ok(value)
+    value.truncate(len);
+    value
 }
 
-/// Returns the value of given EscapedUnicode4 (`\uXXXX`).
-fn escaped_unicode4_value(pair: &Pair<'_, Rule>) -> u32 {
-    // removes \u
-    let (_, code_str) = pair.as_str().split_at(2);
-    u32::from_str_radix(code_str, 16).expect("EscapedUnicode4 has 4 hex digits")
+/// Returns the value of a string from the raw text between its quotes.
+/// Its escape sequences are valid, as the parser checks them.
+fn decode_string_value(raw: &str) -> String {
+    let mut value = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some((before, escape)) = rest.split_once('\\') {
+        value.push_str(before);
+        let mut chars = escape.chars();
+        value.push(match chars.next() {
+            Some('b') => '\u{0008}',
+            Some('f') => '\u{000c}',
+            Some('n') => '\n',
+            Some('r') => '\r',
+            Some('t') => '\t',
+            Some('u') => {
+                let (code, after) = decode_unicode_escape(chars.as_str());
+                chars = after.chars();
+                char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER)
+            }
+            // `"`, `\` and `/`
+            Some(c) => c,
+            None => break,
+        });
+        rest = chars.as_str();
+    }
+    value.push_str(rest);
+    value
+}
+
+/// Decodes a Unicode escape sequence after its `\u`, along with the trailing surrogate
+/// if it is a leading one. Returns the code point and the rest of the text.
+fn decode_unicode_escape(text: &str) -> (u32, &str) {
+    let hex = |digits: &str| u32::from_str_radix(digits, 16).unwrap_or(u32::MAX);
+    if let Some((digits, rest)) = text.strip_prefix('{').and_then(|t| t.split_once('}')) {
+        return (hex(digits), rest);
+    }
+    let (digits, rest) = text.split_at(4);
+    match hex(digits) {
+        leading @ 0xD800..=0xDBFF => {
+            let (trailing, rest) = rest.split_at("\\uXXXX".len());
+            let trailing = hex(&trailing[2..]);
+            (
+                0x10000 + ((leading - 0xD800) << 10) + (trailing - 0xDC00),
+                rest,
+            )
+        }
+        code => (code, rest),
+    }
 }
