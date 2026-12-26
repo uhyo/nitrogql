@@ -188,8 +188,13 @@ pub fn check_value<'src, S: Text<'src>>(
                     }
                     false
                 }
+                Value::NullValue(_) => false,
                 Value::Variable(_) => unreachable!(),
-                _ => true,
+                value => {
+                    // A single value is coerced to a list of one item
+                    check_value(definitions, variables, value, expected_inner, result);
+                    false
+                }
             },
             Type::Named(expected_name) => {
                 let Some(type_def) = definitions.get_type(expected_name) else {
