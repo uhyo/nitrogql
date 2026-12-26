@@ -33,12 +33,13 @@ use crate::{
     file_store::FileKind,
     load_plugins::load_plugins,
     output::InputFileKind,
+    parallel::parallel_map,
     schema_loader::{LoadSchemaJsResult, SchemaFileKind, load_schema_js, schema_kind_by_path},
 };
 use nitrogql_config_file::{NodeSession, load_config};
 
 use nitrogql_error::{PositionedError, print_positioned_error};
-use nitrogql_operation_set::OperationSet;
+use nitrogql_operation_set::{OperationSet, ParsedOperationFile};
 use nitrogql_parser::parse_type_system_document;
 
 use self::{
@@ -60,6 +61,7 @@ mod generate;
 mod glob_files;
 mod load_plugins;
 mod output;
+mod parallel;
 mod plugin_host;
 mod schema_loader;
 mod stdio;
@@ -219,12 +221,17 @@ async fn run_cli_impl(
         }
     };
 
-    let mut operations = OperationSet::new();
     for (path, buf) in operation_files {
+        file_store.add_file(path, buf, FileKind::Operation);
+    }
+    let operation_files: Vec<_> = file_store.iter_kind(FileKind::Operation).collect();
+    let parsed_files = parallel_map(&operation_files, |&(file_idx, (path, buf, _))| {
         info!("parsing(operation) {}", path.to_string_lossy());
-        let file_idx = file_store.add_file(path.clone(), buf, FileKind::Operation);
-        let (_, buf, _) = file_store.get_file(file_idx).unwrap();
-        operations.add_file(&path, buf, file_idx);
+        ParsedOperationFile::parse(path, buf, file_idx)
+    });
+    let mut operations = OperationSet::new();
+    for file in parsed_files {
+        operations.add_parsed_file(file);
     }
     // Other errors are reported by the check command.
     let operation_syntax_errors = operations.take_syntax_errors();
@@ -343,15 +350,15 @@ fn load_glob_files<'a, S: AsRef<str> + 'a>(
     info!("load_glob_files {} {}", root.display(), path_strs.join(" "));
     let paths = match_glob_files(root, &path_strs).map_err(CliError::GlobError)?;
     info!("matched {paths:?}");
-    let results = paths
+    let contents = parallel_map(&paths, |path| {
+        info!("loading {}", path.to_string_lossy());
+        fs::read_to_string(path)
+    });
+    paths
         .into_iter()
-        .map(|path| {
-            info!("loading {}", path.to_string_lossy());
-            fs::read_to_string(&path).map(|res| (path, res))
-        })
-        .collect::<std::io::Result<_>>();
-
-    results.map_err(|err| err.into())
+        .zip(contents)
+        .map(|(path, content)| Ok((path, content?)))
+        .collect()
 }
 
 /// Loads schema files matched by given globs.
