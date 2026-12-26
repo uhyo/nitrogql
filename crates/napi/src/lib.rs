@@ -18,8 +18,9 @@ use napi_derive::napi;
 use nitrogql_async_runtime::run_blocking;
 use nitrogql_config_file::{NodeHost, set_node_host};
 
-/// The allocator of musl makes the CLI about 1.5 times slower than on glibc.
-#[cfg(target_env = "musl")]
+/// The CLI builds large ASTs and exits soon, so much of its time is spent on page faults.
+/// mimalloc makes them fewer by using huge pages. The allocator of musl is slow as well.
+#[cfg(target_os = "linux")]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
