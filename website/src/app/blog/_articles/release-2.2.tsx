@@ -9,7 +9,6 @@ export const blogPostRelease2_2: ArticleMetadata = {
 This release also makes file search and GraphQL loaders faster,
 and makes loaders much more robust in watch mode.
 `,
-  // TODO: set to the date of the stable release
   publishDate: new Date("2026-12-27T00:00Z"),
   render,
 };
@@ -140,7 +139,8 @@ function render() {
         <li>
           <code>nitrogql check</code> now accepts integer literals for{" "}
           <code>ID</code> and <code>Float</code>, such as{" "}
-          <code>{"user(id: 1)"}</code>.
+          <code>{"user(id: 1)"}</code>. It also accepts <code>null</code> and
+          single values for list types.
         </li>
         <li>
           Block strings (<code>{'"""'}</code>) are now processed as the GraphQL
