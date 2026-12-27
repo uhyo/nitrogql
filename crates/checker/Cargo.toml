@@ -17,4 +17,3 @@ thiserror = "2.0.18"
 insta = "1.48.0"
 graphql-builtins = { path = "../builtins" }
 nitrogql-parser = { path = "../parser" }
-sourcemap-writer = { path = "../sourcemap-writer" }

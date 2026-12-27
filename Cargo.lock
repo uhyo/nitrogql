@@ -372,7 +372,6 @@ dependencies = [
 name = "graphql-loader"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "insta",
  "log",
  "nitrogql-ast",
@@ -595,7 +594,6 @@ dependencies = [
  "nitrogql-error",
  "nitrogql-parser",
  "nitrogql-semantics",
- "sourcemap-writer",
  "thiserror",
 ]
 
@@ -614,7 +612,6 @@ dependencies = [
  "json-writer",
  "libc",
  "log",
- "lru",
  "nitrogql-ast",
  "nitrogql-checker",
  "nitrogql-config-file",
@@ -626,8 +623,6 @@ dependencies = [
  "nitrogql-printer",
  "nitrogql-semantics",
  "nitrogql-utils",
- "pest",
- "pest_derive",
  "self_cell",
  "serde",
  "serde_json",
@@ -717,18 +712,15 @@ name = "nitrogql-plugin"
 version = "0.1.0"
 dependencies = [
  "graphql-builtins",
- "graphql-type-system",
  "insta",
  "nitrogql-ast",
  "nitrogql-checker",
  "nitrogql-config-file",
- "nitrogql-error",
  "nitrogql-parser",
  "nitrogql-printer",
  "nitrogql-semantics",
  "serde_yaml",
  "sourcemap-writer",
- "thiserror",
 ]
 
 [[package]]
@@ -741,7 +733,6 @@ dependencies = [
  "itertools",
  "json-writer",
  "nitrogql-ast",
- "nitrogql-checker",
  "nitrogql-config-file",
  "nitrogql-error",
  "nitrogql-parser",
