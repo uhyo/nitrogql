@@ -56,13 +56,15 @@ impl SourceWriter {
         let start = self.buffer.as_str().len();
         write(&mut self.buffer);
         let written = &self.buffer.as_str()[start..];
-        match written.rfind('\n') {
-            Some(last_newline) => {
-                self.current_line += written.matches('\n').count();
-                self.current_column = utf16_len(&written[last_newline + 1..]);
+        let mut last_line_start = 0;
+        for (idx, byte) in written.bytes().enumerate() {
+            if byte == b'\n' {
+                self.current_line += 1;
+                self.current_column = 0;
+                last_line_start = idx + 1;
             }
-            None => self.current_column += utf16_len(written),
         }
+        self.current_column += utf16_len(&written[last_line_start..]);
     }
 }
 

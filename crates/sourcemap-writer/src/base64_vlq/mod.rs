@@ -1,22 +1,19 @@
-const BASE64_CHARS: [char; 64] = [
-    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S',
-    'T', 'U', 'V', 'W', 'X', 'Y', 'Z', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l',
-    'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '0', '1', '2', '3', '4',
-    '5', '6', '7', '8', '9', '+', '/',
-];
+const BASE64_CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-pub fn base64_vlq(input: isize) -> String {
+/// Appends the Base64 VLQ representation of given number to the buffer.
+pub fn base64_vlq_into(input: isize, out: &mut String) {
     let sign_bit = input < 0;
     let mut value = input.unsigned_abs();
 
     if value < 16 {
         // one char exception (first character has 4 bit value space)
         let base64_code = (sign_bit as usize) | (value << 1);
-        return BASE64_CHARS[base64_code].into();
+        out.push(BASE64_CHARS[base64_code] as char);
+        return;
     }
 
     let first_byte_code = (sign_bit as usize) | ((value & 0b1111) << 1) | 0b100000;
-    let mut result: String = BASE64_CHARS[first_byte_code].into();
+    out.push(BASE64_CHARS[first_byte_code] as char);
     value >>= 4;
 
     while value > 0 {
@@ -24,14 +21,19 @@ pub fn base64_vlq(input: isize) -> String {
         value >>= 5;
         let continuation_bit = if value > 0 { 0b100000 } else { 0 };
         let byte_code = continuation_bit | this_char_value;
-        result.push(BASE64_CHARS[byte_code]);
+        out.push(BASE64_CHARS[byte_code] as char);
     }
-    result
 }
 
 #[cfg(test)]
 mod test {
-    use super::base64_vlq;
+    use super::base64_vlq_into;
+
+    fn base64_vlq(input: isize) -> String {
+        let mut out = String::new();
+        base64_vlq_into(input, &mut out);
+        out
+    }
 
     #[test]
     fn base64() {
@@ -59,5 +61,23 @@ mod test {
         assert_eq!(base64_vlq(-1), "D");
         assert_eq!(base64_vlq(-15), "f");
         assert_eq!(base64_vlq(-16), "hB");
+    }
+
+    #[test]
+    fn multiple_continuation_characters() {
+        assert_eq!(base64_vlq(511), "+f");
+        assert_eq!(base64_vlq(512), "ggB");
+        assert_eq!(base64_vlq(-512), "hgB");
+        assert_eq!(base64_vlq(123456), "gkxH");
+        assert_eq!(base64_vlq(i32::MAX as isize), "+/////D");
+    }
+
+    #[test]
+    fn appends_to_existing_content() {
+        let mut out = String::from(";");
+        for value in [0, 16, -1] {
+            base64_vlq_into(value, &mut out);
+        }
+        assert_eq!(out, ";AgBD");
     }
 }
