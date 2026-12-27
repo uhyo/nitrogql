@@ -188,8 +188,13 @@ pub fn check_value<'src, S: Text<'src>>(
                     }
                     false
                 }
+                Value::NullValue(_) => false,
                 Value::Variable(_) => unreachable!(),
-                _ => true,
+                value => {
+                    // A single value is coerced to a list of one item
+                    check_value(definitions, variables, value, expected_inner, result);
+                    false
+                }
             },
             Type::Named(expected_name) => {
                 let Some(type_def) = definitions.get_type(expected_name) else {
@@ -239,9 +244,17 @@ fn is_value_compatible_type_def<'src, S: Text<'src>>(
                 match scalar_def.name.inner_ref().as_ref() {
                     "Boolean" => matches!(value, Value::BooleanValue(_) | Value::NullValue(_)),
                     "Int" => matches!(value, Value::IntValue(_) | Value::NullValue(_)),
-                    "Float" => matches!(value, Value::FloatValue(_) | Value::NullValue(_)),
+                    // Integer literals are also accepted as Float
+                    "Float" => matches!(
+                        value,
+                        Value::FloatValue(_) | Value::IntValue(_) | Value::NullValue(_)
+                    ),
                     "String" => matches!(value, Value::StringValue(_) | Value::NullValue(_)),
-                    "ID" => matches!(value, Value::StringValue(_) | Value::NullValue(_)),
+                    // Integer literals are also accepted as ID
+                    "ID" => matches!(
+                        value,
+                        Value::StringValue(_) | Value::IntValue(_) | Value::NullValue(_)
+                    ),
                     custom_scalar => {
                         warn!(
                             "Not checking value compatibility for custom scalar '{}'",
