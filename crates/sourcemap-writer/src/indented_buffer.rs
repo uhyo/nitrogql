@@ -1,5 +1,8 @@
 use std::borrow::BorrowMut;
 
+/// Indents are written as slices of this string.
+const SPACES: &str = "                                                                ";
+
 /// Buffer that indents lines written to it.
 /// Shared by the writers, which add their own handling of mappings on top of it.
 ///
@@ -8,7 +11,6 @@ use std::borrow::BorrowMut;
 pub struct IndentedBuffer<B> {
     buffer: B,
     indent: usize,
-    indent_str: String,
     pending_indent: bool,
 }
 
@@ -17,7 +19,6 @@ impl<B: BorrowMut<String>> IndentedBuffer<B> {
         IndentedBuffer {
             buffer,
             indent: 0,
-            indent_str: String::new(),
             pending_indent: false,
         }
     }
@@ -38,7 +39,12 @@ impl<B: BorrowMut<String>> IndentedBuffer<B> {
 
     /// Write given chunk.
     pub fn write(&mut self, chunk: &str) {
-        self.write_with(chunk, String::push_str);
+        if chunk.contains('\n') {
+            self.write_with(chunk, String::push_str);
+        } else if !chunk.is_empty() {
+            self.flush_pending_indent();
+            self.buffer.borrow_mut().push_str(chunk);
+        }
     }
 
     /// Write given chunk, with `push_line` writing the content of each line to the buffer.
@@ -59,7 +65,13 @@ impl<B: BorrowMut<String>> IndentedBuffer<B> {
     /// Write the indent of the current line if it is not written yet.
     pub fn flush_pending_indent(&mut self) {
         if self.pending_indent {
-            self.buffer.borrow_mut().push_str(&self.indent_str);
+            let buffer = self.buffer.borrow_mut();
+            let mut rest = self.indent;
+            while rest > 0 {
+                let len = rest.min(SPACES.len());
+                buffer.push_str(&SPACES[..len]);
+                rest -= len;
+            }
             self.pending_indent = false;
         }
     }
@@ -67,13 +79,11 @@ impl<B: BorrowMut<String>> IndentedBuffer<B> {
     /// Increase indent level.
     pub fn indent(&mut self) {
         self.indent += 2;
-        self.indent_str = " ".repeat(self.indent);
     }
 
     /// Decrease indent level.
     pub fn dedent(&mut self) {
         self.indent = self.indent.saturating_sub(2);
-        self.indent_str = " ".repeat(self.indent);
     }
 }
 
@@ -107,5 +117,24 @@ mod tests {
         assert_eq!(buffer.as_str(), "a\nb\n  ");
         buffer.write_with("c\nd", |buffer, line| buffer.push_str(&line.to_uppercase()));
         assert_eq!(string, "a\nb\n  C\n  D");
+    }
+
+    #[test]
+    fn deep_indent() {
+        let mut buffer = IndentedBuffer::new(String::new());
+        for _ in 0..SPACES.len() {
+            buffer.indent();
+        }
+        buffer.write("\na");
+        buffer.dedent();
+        buffer.write("\nb");
+        assert_eq!(
+            buffer.into_buffer(),
+            format!(
+                "\n{}a\n{}b",
+                " ".repeat(SPACES.len() * 2),
+                " ".repeat(SPACES.len() * 2 - 2)
+            )
+        );
     }
 }

@@ -20,7 +20,7 @@ use thiserror::Error;
 use typed_arena::Arena;
 
 use crate::{
-    CommandError, SchemaSource,
+    CommandError, SchemaSources,
     check::resolve_schema,
     error::CliError,
     file_store::{FileKind, FileStore},
@@ -105,10 +105,7 @@ impl<'src> ProjectFiles<'src> {
 
 impl LoadedFiles {
     /// Parses given schema sources.
-    fn load(
-        schema_sources: Vec<Result<SchemaSource, PositionedError>>,
-        plugins: &[Plugin],
-    ) -> Self {
+    fn load(schema_sources: SchemaSources, plugins: &[Plugin]) -> Self {
         LoadedFiles::new(Arena::new(), |sources| {
             let mut file_store = FileStore::new(sources);
             let state = match parse_schema(schema_sources, &mut file_store, plugins) {
@@ -149,7 +146,7 @@ impl Project {
     ///
     /// `previous` is a closed project for the same tsconfig.json.
     /// Its schema is reused if the config and schema files are the same.
-    pub async fn open(
+    pub fn open(
         ts_config_file: &Path,
         options: &MapperOptions,
         previous: Option<Project>,
@@ -162,14 +159,14 @@ impl Project {
         // and loaded again by a new one when the project is reopened.
         let session = NodeSession::begin();
         // The project is rooted at the directory of the config file if it is found.
-        let (config_path, config) = find_config(ts_config_file, &ts_config_dir, options).await;
+        let (config_path, config) = find_config(ts_config_file, &ts_config_dir, options);
         let root_dir = match config_path {
             Some(ref config_path) => normalize_path(config_path.parent().unwrap_or(Path::new(""))),
             None => ts_config_dir,
         };
         let (config, config_error, sources) = match config {
             Ok(config) => {
-                let sources = load_sources(&root_dir, &config).await;
+                let sources = load_sources(&root_dir, &config);
                 (config, None, sources)
             }
             Err(error) => {
@@ -214,7 +211,7 @@ impl Project {
     fn has_same_schema(
         &self,
         config: &Config,
-        schema_sources: &[Result<SchemaSource, PositionedError>],
+        schema_sources: &[Result<crate::SchemaSource, PositionedError>],
     ) -> bool {
         if self.config != *config {
             return false;
@@ -271,7 +268,7 @@ impl Project {
 /// Returns the normalized path of the config file and its contents.
 /// The path is also returned if the config file was read but is invalid,
 /// so that the project is reloaded when it is corrected.
-async fn find_config(
+fn find_config(
     ts_config_file: &Path,
     ts_config_dir: &Path,
     options: &MapperOptions,
@@ -279,7 +276,7 @@ async fn find_config(
     if ts_config_file.as_os_str().is_empty() {
         return (None, Err(ProjectError::NoTsConfig.into()));
     }
-    match load_config(ts_config_dir, options.config_file.as_deref()).await {
+    match load_config(ts_config_dir, options.config_file.as_deref()) {
         Ok(Some((config_path, config))) => {
             info!("Loaded config file from {}", config_path.display());
             (Some(normalize_path(&config_path)), Ok(config))
@@ -299,16 +296,15 @@ async fn find_config(
 }
 
 /// Loads plugins and reads schema files specified in the config.
-async fn load_sources(
+fn load_sources(
     root_dir: &Path,
     config: &Config,
-) -> Result<(Vec<Plugin>, Vec<Result<SchemaSource, PositionedError>>), Vec<PositionedError>> {
+) -> Result<(Vec<Plugin>, SchemaSources), Vec<PositionedError>> {
     if config.schema.is_empty() {
         return Err(vec![CliError::NoSchemaSpecified.into()]);
     }
     let mut plugins = load_plugins(&config.plugins).map_err(|err| vec![err.into()])?;
     let schema_sources = read_schema_files(root_dir, &config.schema, &mut plugins)
-        .await
         .map_err(CommandError::into_errors)?;
     Ok((plugins, schema_sources))
 }
@@ -367,7 +363,7 @@ fn watched_files_and_identity(
 
 /// Parses schema files and resolves the schema.
 fn parse_schema<'src>(
-    schema_sources: Vec<Result<SchemaSource, PositionedError>>,
+    schema_sources: SchemaSources,
     file_store: &mut FileStore<'src>,
     plugins: &[Plugin],
 ) -> Result<LoadedProjectSchema<'src>, Vec<PositionedError>> {
@@ -412,7 +408,7 @@ impl Hasher for Fnv1a {
         }
     }
     /// Lengths of collections are hashed as `usize`, whose size and byte order depend on the target.
-    /// They are widened so that native and wasm builds compute the same identity.
+    /// They are widened so that the identity does not depend on the platform.
     fn write_usize(&mut self, i: usize) {
         self.write(&(i as u64).to_le_bytes());
     }

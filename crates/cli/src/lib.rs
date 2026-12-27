@@ -1,11 +1,8 @@
-//! The nitrogql CLI. It runs as a Node.js addon (`crates/napi`), or as a wasm module (`main.rs`).
-
 // See `stdio.rs`.
 #![cfg_attr(not(test), warn(clippy::print_stdout, clippy::print_stderr))]
 
 use std::{
-    fs,
-    mem::ManuallyDrop,
+    env, fs,
     path::{Path, PathBuf},
 };
 
@@ -21,7 +18,7 @@ use log::info;
 use nitrogql_ast::type_system::TypeSystemOrExtensionDocument;
 use nitrogql_introspection::schema_from_introspection_json;
 use nitrogql_plugin::{Plugin, PluginSchemaExtensions};
-use nitrogql_utils::{get_cwd, normalize_path};
+use nitrogql_utils::normalize_path;
 use output::CliOutput;
 use plugin_host::PluginHost;
 use schema_loader::LoadedSchema;
@@ -88,17 +85,17 @@ struct Args {
 
 /// Runs nitrogql with given command-line arguments, including the program name.
 /// Returns the exit code.
-pub async fn run(args: Vec<String>) -> i32 {
+pub fn run(args: Vec<String>) -> i32 {
     if args.get(1).map(String::as_str) == Some("content-mapper") {
-        run_content_mapper().await;
+        run_content_mapper();
         0
     } else {
-        run_cli(args).await
+        run_cli(args)
     }
 }
 
 /// Run as CLI.
-async fn run_cli(args: Vec<String>) -> i32 {
+fn run_cli(args: Vec<String>) -> i32 {
     simple_logger::SimpleLogger::new()
         .with_level(log::LevelFilter::Error)
         .env()
@@ -123,7 +120,7 @@ async fn run_cli(args: Vec<String>) -> i32 {
     let output_format = args.output_format;
     // Files do not change during a run, so one worker loads them all.
     let session = NodeSession::begin();
-    let res = run_cli_impl(args, &mut file_store, &mut output).await;
+    let res = run_cli_impl(args, &mut file_store, &mut output);
     drop(session);
     let code = report_result(res, &file_store, &mut output);
 
@@ -170,7 +167,7 @@ fn report_result(
     }
 }
 
-async fn run_cli_impl(
+fn run_cli_impl(
     args: Args,
     file_store: &mut FileStore<'_>,
     output: &mut CliOutput,
@@ -178,8 +175,8 @@ async fn run_cli_impl(
     if args.commands.is_empty() {
         return Err(CliError::NoCommandSpecified.into());
     }
-    let cwd = get_cwd()?;
-    let config_file = load_config(&cwd, args.config_file.as_deref()).await?;
+    let cwd = env::current_dir()?;
+    let config_file = load_config(&cwd, args.config_file.as_deref())?;
     let (root_dir, mut config) = if let Some((config_path, config_file)) = config_file {
         info!("Loaded config file from {}", config_path.display());
         (
@@ -187,7 +184,7 @@ async fn run_cli_impl(
             config_file,
         )
     } else {
-        (get_cwd()?, Default::default())
+        (cwd, Default::default())
     };
     // Override config with args
     if !args.schema.is_empty() {
@@ -208,7 +205,7 @@ async fn run_cli_impl(
         return Err(CliError::NoSchemaSpecified.into());
     }
 
-    let schema_result = load_schema(&root_dir, &config.schema, file_store, &mut plugins).await;
+    let schema_result = load_schema(&root_dir, &config.schema, file_store, &mut plugins);
 
     let operation_files = match load_glob_files(&root_dir, &config.operations) {
         Ok(files) => files,
@@ -356,13 +353,13 @@ fn load_glob_files<'a, S: AsRef<str> + 'a>(
 
 /// Loads schema files matched by given globs.
 /// Returned schema is merged and extended with builtins and plugins.
-pub(crate) async fn load_schema<'src>(
+pub(crate) fn load_schema<'src>(
     root_dir: &Path,
     schema_globs: &[String],
     file_store: &mut FileStore<'src>,
     plugins: &mut [Plugin],
 ) -> Result<LoadedSchema<'src, TypeSystemOrExtensionDocument<'src>>, CommandError> {
-    let sources = read_schema_files(root_dir, schema_globs, plugins).await?;
+    let sources = read_schema_files(root_dir, schema_globs, plugins)?;
     parse_schema_files(sources, file_store, plugins)
 }
 
@@ -374,14 +371,17 @@ pub(crate) struct SchemaSource {
     is_introspection: bool,
 }
 
+/// Schema files that are read, or errors in place of files that failed to load.
+pub(crate) type SchemaSources = Vec<Result<SchemaSource, PositionedError>>;
+
 /// Reads schema files matched by given globs.
 /// Schemas defined in JavaScript are executed here, and their type extensions are loaded into plugins.
 /// Files that fail to load are reported in place of their sources.
-pub(crate) async fn read_schema_files(
+pub(crate) fn read_schema_files(
     root_dir: &Path,
     schema_globs: &[String],
     plugins: &mut [Plugin],
-) -> Result<Vec<Result<SchemaSource, PositionedError>>, CommandError> {
+) -> Result<SchemaSources, CommandError> {
     let schema_files = load_glob_files(root_dir, schema_globs)?;
     let mut sources = vec![];
     for (path, buf) in schema_files {
@@ -399,7 +399,6 @@ pub(crate) async fn read_schema_files(
             SchemaFileKind::SchemaJavaScript => {
                 info!("loading schema js {}", path.to_string_lossy());
                 load_schema_js(&path)
-                    .await
                     .map(
                         |LoadSchemaJsResult {
                              schema,
@@ -428,7 +427,7 @@ pub(crate) async fn read_schema_files(
 /// Parses schema files read by `read_schema_files` and adds them to the file store.
 /// Returned schema is merged and extended with builtins and plugins.
 pub(crate) fn parse_schema_files<'src>(
-    sources: Vec<Result<SchemaSource, PositionedError>>,
+    sources: SchemaSources,
     file_store: &mut FileStore<'src>,
     plugins: &[Plugin],
 ) -> Result<LoadedSchema<'src, TypeSystemOrExtensionDocument<'src>>, CommandError> {
@@ -511,24 +510,4 @@ fn extend_loaded_schema<'src>(
             Ok(())
         }
     }
-}
-
-/// Allocate a string buffer of given size.
-///
-/// # Safety
-/// Caller should guarantee that the contents of returned buffer should be valid UTF-8 strings.
-#[unsafe(no_mangle)]
-pub extern "C" fn alloc_string(len_bytes: usize) -> *mut u8 {
-    let str = String::with_capacity(len_bytes);
-    let mut str = ManuallyDrop::new(str);
-    str.as_mut_ptr()
-}
-
-/// Frees a string buffer returned by `alloc_string`.
-///
-/// # Safety
-/// `free_string` should only be called with a pointer returned by `alloc_string` with the same value of `len_bytes` argument.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn free_string(ptr: *mut u8, len_bytes: usize) {
-    let _ = unsafe { String::from_raw_parts(ptr, 0, len_bytes) };
 }
