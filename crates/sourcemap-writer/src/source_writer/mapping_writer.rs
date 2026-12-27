@@ -1,4 +1,4 @@
-use crate::base64_vlq::base64_vlq;
+use crate::base64_vlq::base64_vlq_into;
 
 pub struct MappingWriter {
     buffer: String,
@@ -37,31 +37,32 @@ impl MappingWriter {
         name_index: Option<usize>,
     ) {
         let is_newline = self.last_generated_line != generated_line;
-        self.buffer
-            .push_str(&";".repeat(generated_line - self.last_generated_line));
+        for _ in self.last_generated_line..generated_line {
+            self.buffer.push(';');
+        }
 
         if is_newline {
-            self.buffer.push_str(&base64_vlq(generated_column as isize));
+            base64_vlq_into(generated_column as isize, &mut self.buffer);
         } else {
             self.buffer.push(',');
             let column_diff = (generated_column as isize) - (self.last_generated_column as isize);
-            self.buffer.push_str(&base64_vlq(column_diff));
+            base64_vlq_into(column_diff, &mut self.buffer);
         }
 
         let source_file_diff = (source_file_index as isize) - (self.last_file_index as isize);
-        self.buffer.push_str(&base64_vlq(source_file_diff));
+        base64_vlq_into(source_file_diff, &mut self.buffer);
 
         let original_line_diff = (original_line as isize) - (self.last_original_line as isize);
-        self.buffer.push_str(&base64_vlq(original_line_diff));
+        base64_vlq_into(original_line_diff, &mut self.buffer);
         // Seems like this calc is done in a inter-line manner
         let original_column_diff =
             (original_column as isize) - (self.last_original_column as isize);
 
-        self.buffer.push_str(&base64_vlq(original_column_diff));
+        base64_vlq_into(original_column_diff, &mut self.buffer);
 
         if let Some(name_index) = name_index {
             let name_index_diff = (name_index as isize) - (self.last_name_index as isize);
-            self.buffer.push_str(&base64_vlq(name_index_diff));
+            base64_vlq_into(name_index_diff, &mut self.buffer);
             self.last_name_index = name_index;
         }
 

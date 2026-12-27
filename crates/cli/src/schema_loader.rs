@@ -22,7 +22,7 @@ pub fn schema_kind_by_path(path: &Path) -> SchemaFileKind {
     }
 }
 
-pub async fn load_schema_js(path: &Path) -> io::Result<LoadSchemaJsResult> {
+pub fn load_schema_js(path: &Path) -> io::Result<LoadSchemaJsResult> {
     let res_json = run_node(&format!(
         r#"
 import {{ loadSchemaJs }} from "@nitrogql/core";
@@ -31,8 +31,7 @@ const result = await loadSchemaJs("{}");
 export default result;
 "#,
         path.to_string_lossy().escape_default()
-    ))
-    .await?;
+    ))?;
     let parsed: LoadSchemaJsResult = serde_yaml::from_str(&res_json).expect("failed to parse JSON");
     Ok(parsed)
 }
