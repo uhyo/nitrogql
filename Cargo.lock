@@ -631,7 +631,6 @@ dependencies = [
  "sourcemap-writer",
  "thiserror",
  "typed-arena",
- "walkdir",
 ]
 
 [[package]]
