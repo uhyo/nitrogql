@@ -21,19 +21,6 @@ const cliScript = fileURLToPath(
   new URL("main.mjs", import.meta.resolve("@nitrogql/cli")),
 );
 
-const isNative = !process.env.NITROGQL_DISABLE_NATIVE && hasAddon();
-
-function hasAddon() {
-  try {
-    import.meta.resolve(
-      `@nitrogql/cli-${process.platform}-${process.arch}/package.json`,
-    );
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 const config = `export default {
   schema: "./schema.graphql",
   documents: "./*.query.graphql",
@@ -163,8 +150,7 @@ await new Promise(() => setInterval(() => {}, 1000));
   for (const name of ["stdout", "stderr"]) {
     it(
       `content mapper exits when stdin is closed while ${name} is full`,
-      // On Windows, the wasm module blocks Node.js when it writes to a full pipe.
-      { skip: process.platform === "win32" && !isNative, timeout },
+      { timeout },
       async ({ signal }) => {
         await writeFile(
           configFile,
@@ -257,8 +243,7 @@ ${config}`,
   for (const format of ["json", "rdjson", "human"]) {
     it(
       `check prints all errors to a non-blocking pipe (${format})`,
-      // The wasm module loses output that is not written yet when it exits.
-      { skip: skip || !isNative, timeout },
+      { skip, timeout },
       async ({ signal }) => {
         const count = 5000;
         await addErrors(count);

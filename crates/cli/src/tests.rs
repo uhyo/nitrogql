@@ -3,7 +3,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use futures::executor::block_on;
 use insta::assert_snapshot;
 use typed_arena::Arena;
 
@@ -38,7 +37,7 @@ fn run(root: &Path, commands: &[&str], output_format: OutputFormat) -> (i32, Str
     let sources = Arena::new();
     let mut file_store = FileStore::new(&sources);
     let mut output = CliOutput::new();
-    let res = block_on(run_cli_impl(args, &mut file_store, &mut output));
+    let res = run_cli_impl(args, &mut file_store, &mut output);
     let code = report_result(res, &file_store, &mut output);
     let printed = match output_format {
         OutputFormat::Json => output.json_string(&file_store),

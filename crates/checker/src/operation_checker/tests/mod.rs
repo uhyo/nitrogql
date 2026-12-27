@@ -1230,6 +1230,63 @@ mod imports {
     }
 }
 
+mod list_literals {
+    use nitrogql_parser::parse_operation_document;
+    use nitrogql_semantics::ast_to_type_system;
+
+    use super::{parse_to_type_system_document, test_check};
+
+    /// Returns whether the query is accepted.
+    fn accepts(source: &str) -> bool {
+        let schema = ast_to_type_system(&parse_to_type_system_document(
+            "
+            input Input { list: [Int!] }
+            type Query {
+                list(arg: [Int]): Int
+                nonNullItems(arg: [Int!]): Int
+                nonNullList(arg: [Int]!): Int
+                nested(arg: [[Int]]): Int
+                inputs(arg: [Input!]): Int
+            }
+            ",
+        ));
+        let doc = parse_operation_document(source, 0).unwrap();
+        test_check(schema, doc).is_empty()
+    }
+
+    #[test]
+    fn single_value() {
+        assert!(accepts("{ list(arg: 1) }"));
+        assert!(accepts("{ nonNullItems(arg: 1) }"));
+        assert!(accepts("{ nonNullList(arg: 1) }"));
+        assert!(accepts("{ nested(arg: 1) }"));
+        assert!(accepts("{ nested(arg: [1, [2, 3]]) }"));
+        assert!(accepts("{ inputs(arg: { list: 1 }) }"));
+
+        assert!(!accepts("{ list(arg: \"a\") }"));
+        assert!(!accepts("{ nested(arg: [\"a\"]) }"));
+        assert!(!accepts("{ inputs(arg: { list: \"a\" }) }"));
+    }
+
+    #[test]
+    fn null() {
+        assert!(accepts("{ list(arg: null) }"));
+        assert!(accepts("{ list(arg: [null]) }"));
+        assert!(accepts("{ nonNullItems(arg: null) }"));
+        assert!(accepts("{ nested(arg: [null, [null]]) }"));
+
+        assert!(!accepts("{ nonNullItems(arg: [null]) }"));
+        assert!(!accepts("{ nonNullList(arg: null) }"));
+    }
+
+    #[test]
+    fn variables_are_not_coerced_to_lists() {
+        assert!(accepts("query ($v: [Int]) { list(arg: $v) }"));
+        assert!(accepts("query ($v: Int) { list(arg: [$v]) }"));
+        assert!(!accepts("query ($v: Int) { list(arg: $v) }"));
+    }
+}
+
 mod one_of {
     use std::borrow::Cow;
 
@@ -1371,6 +1428,63 @@ mod one_of {
         .unwrap();
 
         assert_debug_snapshot!(test_check(schema, doc));
+    }
+}
+
+mod scalar_literals {
+    use nitrogql_parser::parse_operation_document;
+    use nitrogql_semantics::ast_to_type_system;
+
+    use super::{parse_to_type_system_document, test_check};
+
+    /// Returns whether the literal is accepted for an argument of the type.
+    fn accepts(r#type: &str, literal: &str) -> bool {
+        let schema = format!(
+            "
+            input Input {{ id: ID float: Float }}
+            type Query {{ field(arg: {type}): Int }}
+            "
+        );
+        let schema = ast_to_type_system(&parse_to_type_system_document(&schema));
+        let source = format!("query {{ field(arg: {literal}) }}");
+        let doc = parse_operation_document(&source, 0).unwrap();
+        test_check(schema, doc).is_empty()
+    }
+
+    #[test]
+    fn id() {
+        for literal in ["\"1\"", "1", "-1", "null"] {
+            assert!(accepts("ID", literal), "{literal}");
+        }
+        for literal in ["1.5", "true", "ENUM", "{ a: 1 }"] {
+            assert!(!accepts("ID", literal), "{literal}");
+        }
+        assert!(accepts("ID!", "1"));
+        assert!(!accepts("ID!", "null"));
+    }
+
+    #[test]
+    fn float() {
+        for literal in ["1.5", "1e3", "1", "-1", "null"] {
+            assert!(accepts("Float", literal), "{literal}");
+        }
+        for literal in ["\"1.5\"", "true"] {
+            assert!(!accepts("Float", literal), "{literal}");
+        }
+    }
+
+    #[test]
+    fn no_other_coercions() {
+        assert!(!accepts("Int", "1.0"));
+        assert!(!accepts("Int", "\"1\""));
+        assert!(!accepts("String", "1"));
+        assert!(!accepts("Boolean", "1"));
+    }
+
+    #[test]
+    fn nested() {
+        assert!(accepts("[ID!]", "[1, \"a\"]"));
+        assert!(accepts("Input", "{ id: 1, float: 2 }"));
     }
 }
 
@@ -1689,10 +1803,7 @@ fn parse_to_type_system_document(source: &str) -> TypeSystemDocument<'_> {
     resolve_schema_extensions(doc).unwrap()
 }
 
-fn test_check(
-    schema: Schema<Cow<'static, str>, Pos>,
-    doc: OperationDocumentExt,
-) -> Vec<CheckError> {
+fn test_check(schema: Schema<Cow<'_, str>, Pos>, doc: OperationDocumentExt) -> Vec<CheckError> {
     let (doc, _) = resolve_operation_extensions(doc).unwrap();
     let context = OperationCheckContext::new(&schema);
     check_operation_document(&doc, &context)

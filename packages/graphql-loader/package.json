@@ -1,6 +1,6 @@
 {
   "name": "@nitrogql/graphql-loader",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "GraphQL + TypeScript toolchain",
   "repository": {
     "type": "git",
@@ -25,7 +25,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@nitrogql/loader-core": "2.1.0"
+    "@nitrogql/loader-core": "2.2.0"
   },
   "devDependencies": {
     "webpack": "^5.76.2"
