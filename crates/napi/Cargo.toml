@@ -10,7 +10,6 @@ test = false
 doctest = false
 
 [dependencies]
-nitrogql-async-runtime = { path = "../async-runtime" }
 nitrogql-cli = { path = "../cli" }
 nitrogql-config-file = { path = "../config-file", features = ["execute_js"] }
 napi = { version = "3.18.0", default-features = false, features = ["napi8"] }
