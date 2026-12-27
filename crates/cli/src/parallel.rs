@@ -16,7 +16,10 @@ const STACK_SIZE: usize = 8 * 1024 * 1024;
 
 /// Maps items with multiple threads. Results are in the order of items.
 pub fn parallel_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let threads = MAX_THREADS.min(items.len() / MIN_ITEMS_PER_THREAD);
+    // This is an error on platforms without threads.
+    let threads = thread::available_parallelism()
+        .map_or(1, |n| n.get().min(MAX_THREADS))
+        .min(items.len() / MIN_ITEMS_PER_THREAD);
     let next = AtomicUsize::new(0);
     let run = || {
         let mut results = vec![];
