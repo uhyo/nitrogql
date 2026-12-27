@@ -859,6 +859,14 @@ mod string_escapes {
         ] {
             assert_eq!(error(&format!("{{ foo(arg: {string}) }}")).1, string);
         }
+        // in the path of an import
+        assert_eq!(
+            error("#import Foo from \"\\uD800\"\n{ foo }"),
+            (
+                "Parse error: unpaired surrogate in unicode escape sequence".into(),
+                r#""\uD800""#,
+            )
+        );
         // in type system documents too
         let source = r#"type Query { foo(arg: String = "\uD800"): String }"#;
         let err: PositionedError = parse_type_system_document(source, 0).unwrap_err().into();
@@ -1052,6 +1060,100 @@ mod errors {
                 let message = "expected the end of the line after `#import`";
                 check(&source, result, text, message);
             }
+        }
+    }
+
+    #[test]
+    fn invalid_imports() {
+        use nitrogql_ast::operation_ext::ExecutableDefinitionExt;
+
+        let multiline = "`#import` must be on one line";
+        for (source, text, message) in [
+            (
+                "#import A from\n  \"./a.graphql\"\nquery Q { ...A }",
+                "#import A from",
+                multiline,
+            ),
+            (
+                "#import A from\r\n  \"./a.graphql\"\r\nquery Q { ...A }",
+                "#import A from",
+                multiline,
+            ),
+            (
+                "#import A from\n# note\n  \"./a.graphql\"\nquery Q { ...A }",
+                "#import A from",
+                multiline,
+            ),
+            (
+                "#import A,\n  B from \"./a.graphql\"\nquery Q { ...A ...B }",
+                "#import A,",
+                multiline,
+            ),
+            (
+                "#import *\nfrom \"./a.graphql\"\nquery Q { ...A }",
+                "#import *",
+                multiline,
+            ),
+            (
+                "#import\n  A from \"./a.graphql\"\nquery Q { ...A }",
+                "#import",
+                multiline,
+            ),
+            (
+                "#import Foo from \"./foo.graphql\n{ foo }",
+                "\"./foo.graphql",
+                "unterminated string value",
+            ),
+        ] {
+            check(source, parse_operation_document(source, 0), text, message);
+        }
+        // An incomplete `#import` comment before another `#import` and a description
+        // must not cross the next `#import` and falsely report a multi-line `#import`.
+        let doc = parse_operation_document(
+            "#import * from\n#import F from \"./f.graphql\"\n\"Fetch Foo\"\nquery Foo { ...F }",
+            0,
+        )
+        .unwrap();
+        assert_eq!(doc.definitions.len(), 2);
+        assert!(matches!(
+            &doc.definitions[0],
+            ExecutableDefinitionExt::Import(imp) if imp.path.value == "./f.graphql"
+        ));
+        assert!(matches!(
+            &doc.definitions[1],
+            ExecutableDefinitionExt::OperationDefinition(op)
+                if op.description.as_ref().is_some_and(|d| d.value == "Fetch Foo")
+        ));
+
+        // An inline comment after `from` must not look ahead into a following description.
+        let doc = parse_operation_document(
+            "#import * from # comment\n\"Fetch Foo\"\nquery Foo { foo }",
+            0,
+        )
+        .unwrap();
+        assert_eq!(doc.definitions.len(), 1);
+        assert!(matches!(
+            &doc.definitions[0],
+            ExecutableDefinitionExt::OperationDefinition(op)
+                if op.description.as_ref().is_some_and(|d| d.value == "Fetch Foo")
+        ));
+
+        // Ordinary comments inside definitions must not trigger multi-line `#import` errors.
+        for source in [
+            "query Q {\n  shipment(country:\n    # import country it came from\n    \"JP\"\n  )\n}",
+            "query Q(\n  # import country it ships from\n  \"ISO code\"\n  $c: String\n) { foo(c: $c) }",
+        ] {
+            let doc = parse_operation_document(source, 0).unwrap();
+            assert_eq!(doc.definitions.len(), 1, "{source}");
+        }
+
+        // Ordinary comments resembling `#import` in SDL must remain valid.
+        for source in [
+            "type Shipment {\n  # import country it came from\n  \"The origin\"\n  origin: String\n}",
+            "type Q { a: Int }\n# import the user from \"legacy\n# system\"",
+        ] {
+            let sdl = parse_type_system_document(source, 0).unwrap();
+            assert_eq!(sdl.definitions.len(), 1, "{source}");
         }
     }
 

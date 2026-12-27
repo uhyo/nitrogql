@@ -53,7 +53,7 @@ pub fn parse_operation_document(
     let allocator = Allocator::default();
     let ast = parse(&allocator, document);
     let builder = Builder::new(document, file);
-    let imports = builder.imports(ast.comments())?;
+    let imports = builder.imports(ast.comments(), ast.document())?;
     if let Some(error) = ast.errors().next() {
         // A document only with `#import` is not empty, though it is to the parser,
         // which regards them as comments.
@@ -74,9 +74,7 @@ pub fn parse_type_system_document(
     let allocator = Allocator::default();
     let ast = parse(&allocator, document);
     let builder = Builder::new(document, file);
-    if let Some(import) = builder.imports(ast.comments())?.first() {
-        return Err(builder.misplaced_import(import));
-    }
+    builder.reject_imports(ast.comments())?;
     if let Some(error) = ast.errors().next() {
         return Err(builder.syntax_error(error));
     }
