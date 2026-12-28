@@ -101,6 +101,10 @@ error_codes! {
     OneOfFieldNotNullable = 3015,
     /// Field of a @oneOf input object has a default value.
     OneOfFieldWithDefaultValue = 3016,
+    /// Type does not have any fields.
+    TypeWithoutFields = 3017,
+    /// Union does not have any members.
+    UnionWithoutMembers = 3018,
 
     /// Unnamed operation is not the only operation in the document.
     UnnamedOperationNotSingle = 4001,

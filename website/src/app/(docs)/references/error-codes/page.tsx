@@ -202,6 +202,16 @@ const schemaErrors: readonly ErrorCodeEntry[] = [
     description: "Field of a @oneOf input object has a default value.",
     example: "Field of @oneOf input object must not have a default value",
   },
+  {
+    code: "nitrogql3017",
+    description: "Type does not have any fields.",
+    example: "Type 'User' must have at least one field",
+  },
+  {
+    code: "nitrogql3018",
+    description: "Union does not have any members.",
+    example: "Union 'SearchResult' must have at least one member",
+  },
 ];
 
 const operationErrors: readonly ErrorCodeEntry[] = [

@@ -92,6 +92,10 @@ pub enum CheckErrorMessage {
     OneOfFieldNotNullable,
     #[error("Field of @oneOf input object must not have a default value")]
     OneOfFieldWithDefaultValue,
+    #[error("Type '{name}' must have at least one field")]
+    TypeWithoutFields { name: String },
+    #[error("Union '{name}' must have at least one member")]
+    UnionWithoutMembers { name: String },
     // errors for operation
     #[error("Unnamed operation must be the only operation in this document")]
     UnNamedOperationMustBeSingle,
@@ -196,6 +200,8 @@ impl CheckErrorMessage {
             NonObjectTypeUnionMember { .. } => ErrorCode::NonObjectUnionMember,
             OneOfFieldNotNullable => ErrorCode::OneOfFieldNotNullable,
             OneOfFieldWithDefaultValue => ErrorCode::OneOfFieldWithDefaultValue,
+            TypeWithoutFields { .. } => ErrorCode::TypeWithoutFields,
+            UnionWithoutMembers { .. } => ErrorCode::UnionWithoutMembers,
             UnNamedOperationMustBeSingle => ErrorCode::UnnamedOperationNotSingle,
             DuplicateOperationName { .. } => ErrorCode::DuplicatedOperationName,
             DuplicateFragmentName { .. } => ErrorCode::DuplicatedFragmentName,
