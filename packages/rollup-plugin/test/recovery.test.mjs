@@ -5,25 +5,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
 import { rollup } from "rollup";
+import {
+  breakingSource,
+  makeLoaderBreakable,
+} from "../../loader-core/test/breakable-loader.mjs";
 
-/**
- * Instances of the loader's WebAssembly module, in order of creation.
- * @type {WebAssembly.Instance[]}
- */
-const instances = [];
-const OriginalInstance = WebAssembly.Instance;
-WebAssembly.Instance = class extends OriginalInstance {
-  constructor(...args) {
-    super(...args);
-    if ("initiate_task" in this.exports) {
-      instances.push(this);
-    }
-  }
-};
-after(() => {
-  WebAssembly.Instance = OriginalInstance;
-});
-// imported after the above, which observes the creation of the loader
+const { instances, restore } = makeLoaderBreakable();
+after(restore);
 const { default: nitrogql } = await import("../lib/index.mjs");
 
 /**
@@ -45,11 +33,6 @@ query Q {
   ...F
 }
 `;
-// Selections nested deep enough to overflow the stack while parsing.
-// This throws a RangeError, or a RuntimeError if the stack of the Rust code
-// overflows first.
-const brokenLoaderError = /Maximum call stack size exceeded|RuntimeError/;
-const deeplyNested = `query Deep ${"{ a ".repeat(100_000)}${"}".repeat(100_000)}`;
 
 let dir;
 beforeEach(() => {
@@ -85,11 +68,11 @@ async function build(names) {
 
 test("a broken loader is replaced for later files", async () => {
   write("valid.graphql", valid);
-  write("deep.graphql", deeplyNested);
+  write("breaking.graphql", breakingSource);
   await build(["valid"]);
   const instanceCount = instances.length;
 
-  await assert.rejects(build(["deep"]), brokenLoaderError);
+  await assert.rejects(build(["breaking"]), /unreachable/);
 
   // a later build in the same process is not affected
   await build(["valid"]);
@@ -100,8 +83,11 @@ test("a broken loader is replaced when files are converted concurrently", async 
   for (let i = 0; i < 5; i++) {
     write(`valid${i}.graphql`, valid);
   }
-  write("deep.graphql", deeplyNested);
-  await assert.rejects(build(["valid0", "valid1", "deep", "valid2", "valid3"]));
+  write("breaking.graphql", breakingSource);
+  await assert.rejects(
+    build(["valid0", "valid1", "breaking", "valid2", "valid3"]),
+    /unreachable/,
+  );
   await build(["valid0", "valid1", "valid2", "valid3", "valid4"]);
 });
 
@@ -154,14 +140,14 @@ test("an error is not hidden when another file breaks the loader meanwhile", asy
     "missing.graphql",
     `#import F from "./nowhere.graphql"\nquery Q { ...F }\n`,
   );
-  write("deep.graphql", deeplyNested);
+  write("breaking.graphql", breakingSource);
   // missing.graphql waits for reading nowhere.graphql
-  // while deep.graphql breaks the loader.
-  const [missing, deep] = await Promise.allSettled([
+  // while breaking.graphql breaks the loader.
+  const [missing, breaking] = await Promise.allSettled([
     convert("missing"),
-    convert("deep"),
+    convert("breaking"),
   ]);
-  assert.equal(deep.status, "rejected");
+  assert.equal(breaking.status, "rejected");
   assert.equal(missing.status, "rejected");
   assert.equal(missing.reason.code, "ENOENT");
 });

@@ -1,7 +1,14 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import {
+  breakingSource,
+  makeLoaderBreakable,
+} from "../../loader-core/test/breakable-loader.mjs";
 import transformer from "../dist/index.js";
+
+const { restore } = makeLoaderBreakable();
+afterAll(restore);
 
 let dir;
 beforeAll(() => {
@@ -78,15 +85,12 @@ it.each(["process", "getCacheKey"])(
     // Load the config before the loader breaks,
     // to see that it is loaded again into the new loader.
     transform(existing, namedExport);
-    // Deeply nested selections overflow the stack, which breaks the loader.
-    const depth = 100_000;
     expect(() =>
-      broken[method](
-        `query A ${"{ a ".repeat(depth)}${"}".repeat(depth)}`,
-        path.join(dir, "a.graphql"),
-        { transformerConfig: { configFile: namedExport }, configString: "" },
-      ),
-    ).toThrow(RangeError);
+      broken[method](breakingSource, path.join(dir, "a.graphql"), {
+        transformerConfig: { configFile: namedExport },
+        configString: "",
+      }),
+    ).toThrow(WebAssembly.RuntimeError);
     // a transformer that existed before
     expect(transform(existing, namedExport)).toMatch(
       /^export const FooDocument = /m,

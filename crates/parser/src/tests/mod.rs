@@ -165,6 +165,7 @@ mod import_syntax {
     use insta::assert_snapshot;
 
     use crate::parser::parse_operation_document;
+    use nitrogql_ast::operation_ext::ExecutableDefinitionExt;
     use nitrogql_printer::GraphQLPrinter;
     use sourcemap_writer::JustWriter;
 
@@ -277,6 +278,48 @@ mod import_syntax {
             )
             .unwrap()
         ));
+    }
+
+    #[test]
+    fn document_only_with_imports() {
+        let source = r#"
+            #import A from "./a.graphql"
+            #import *, B from "./b.graphql""#;
+        let doc = parse_operation_document(source, 0).unwrap();
+        assert_eq!(doc.definitions.len(), 2);
+        for rest in ["\"description\"", "\"unclosed", "?", "é"] {
+            let source = format!("{source}\n{rest}");
+            assert!(parse_operation_document(&source, 0).is_err(), "{rest}");
+        }
+    }
+
+    #[test]
+    fn imports_between_definitions() {
+        let source = r#"{ a }
+#import A from "./a.graphql"
+{ b }
+# import B from "./b.graphql" # comment
+"#;
+        let doc = parse_operation_document(source, 0).unwrap();
+        let texts: Vec<_> = doc
+            .definitions
+            .iter()
+            .map(|definition| match definition {
+                ExecutableDefinitionExt::OperationDefinition(def) => def.position,
+                ExecutableDefinitionExt::FragmentDefinition(def) => def.position,
+                ExecutableDefinitionExt::Import(def) => def.position,
+            })
+            .map(|position| &source[position.span()])
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "{ a }",
+                r#"#import A from "./a.graphql""#,
+                "{ b }",
+                r#"# import B from "./b.graphql""#,
+            ]
+        );
     }
 
     #[test]
@@ -478,6 +521,27 @@ mod definition {
     }
 
     #[test]
+    fn printed_definitions_without_body() {
+        for source in [
+            "type A\n",
+            "interface A\n",
+            "union A\n",
+            "enum A\n",
+            "input A\n",
+            "extend schema @a\n",
+            "extend scalar A @a\n",
+            "extend type A @a\n",
+            "extend interface A @a\n",
+            "extend union A @a\n",
+            "extend enum A @a\n",
+            "extend input A @a\n",
+        ] {
+            let printed = print_graphql(parse_type_system_document(source, 0).unwrap());
+            assert_eq!(printed.trim_end(), source.trim_end());
+        }
+    }
+
+    #[test]
     fn comments() {
         assert_snapshot!(print_graphql(
             parse_type_system_document(
@@ -613,6 +677,74 @@ mod spans {
     }
 
     #[test]
+    fn keyword_positions() {
+        // The position of a definition is its keyword, without the description.
+        let source = r#""""
+description
+"""
+# comment
+directive @a(b: Int) # repeatable
+ repeatable on FIELD
+"#;
+        let doc = parse_type_system_document(source, 0).unwrap();
+        let TypeSystemDefinitionOrExtension::DirectiveDefinition(def) = &doc.definitions[0] else {
+            panic!("expected a directive");
+        };
+        assert_eq!(text(source, &def.position), "directive");
+        assert_eq!((def.position.line, def.position.column), (4, 0));
+        let repeatable = def.repeatable.unwrap().position;
+        assert_eq!(text(source, &repeatable), "repeatable");
+        assert_eq!((repeatable.line, repeatable.column), (5, 1));
+    }
+
+    #[test]
+    fn keywords_after_ignored_text() {
+        // whitespace, commas, byte order marks, and comments with all kinds of line terminators
+        let source =
+            "\u{feff}\"a\", ,\t#type\r#😀\r\n\u{feff}# b\n,scalar A\n\n\n\n\n\n\n\"b\"scalar B";
+        let doc = parse_type_system_document(source, 0).unwrap();
+        let keywords = doc.definitions.iter().map(|definition| {
+            let TypeSystemDefinitionOrExtension::TypeDefinition(TypeDefinition::Scalar(def)) =
+                definition
+            else {
+                panic!("expected a scalar type");
+            };
+            let position = def.scalar_keyword.position;
+            assert_eq!(text(source, &position), "scalar");
+            assert_eq!(def.scalar_keyword.name, "scalar");
+            (position.line, position.column)
+        });
+        assert_eq!(keywords.collect::<Vec<_>>(), [(2, 1), (9, 3)]);
+    }
+
+    #[test]
+    fn lines_and_columns() {
+        // Definitions apart from each other by different numbers of lines
+        let source = (0..10)
+            .map(|i| {
+                let lines = "\n".repeat(i);
+                format!("{lines}\"\"\"{lines}é\"\"\" type T{i} {{ a: Int, {lines} b: Int }}")
+            })
+            .collect::<String>();
+        let doc = parse_type_system_document(&source, 0).unwrap();
+        assert_eq!(doc.definitions.len(), 10);
+        for definition in &doc.definitions {
+            let TypeSystemDefinitionOrExtension::TypeDefinition(TypeDefinition::Object(def)) =
+                definition
+            else {
+                panic!("expected an object type");
+            };
+            let names = def.fields.iter().map(|field| field.name.position);
+            for pos in names.chain([def.position, def.name.position, def.type_keyword.position]) {
+                let before = &source[..pos.span().start];
+                let line_start = before.rfind('\n').map_or(0, |index| index + 1);
+                assert_eq!(pos.line, before.matches('\n').count());
+                assert_eq!(pos.column, before[line_start..].chars().count());
+            }
+        }
+    }
+
+    #[test]
     fn type_system_spans() {
         let source = "type Query {\n  foo(arg: Int = 1): [String!] @deprecated\n}";
         let doc = parse_type_system_document(source, 0).unwrap();
@@ -708,31 +840,39 @@ mod string_escapes {
         assert_eq!(
             error(r#"{ foo(arg: "a\uD800b") }"#),
             (
-                "Parse error: Invalid Unicode escape sequence '\\uD800'".into(),
-                r"\uD800"
+                "Parse error: unpaired surrogate in unicode escape sequence".into(),
+                r#""a\uD800b""#
             )
         );
-        assert_eq!(error(r#"{ foo(arg: "\uDE00") }"#).1, r"\uDE00");
-        assert_eq!(error(r#"{ foo(arg: "\udbff") }"#).1, r"\udbff");
-        // a trailing surrogate followed by a leading one
-        assert_eq!(error(r#"{ foo(arg: "\uDE00\uD83D") }"#).1, r"\uDE00");
-        assert_eq!(error(r#"{ foo(arg: "\uD83D\u0041") }"#).1, r"\uD83D");
-        assert_eq!(error(r#"{ foo(arg: "\uD83D\u{DE00}") }"#).1, r"\uD83D");
-        // the braced form does not form surrogate pairs
-        assert_eq!(error(r#"{ foo(arg: "\u{D83D}\u{DE00}") }"#).1, r"\u{D83D}");
-        // out of range
-        assert_eq!(error(r#"{ foo(arg: "\u{110000}") }"#).1, r"\u{110000}");
-        assert_eq!(
-            error(r#"{ foo(arg: "\u{FFFFFFFFFFFF}") }"#).1,
-            r"\u{FFFFFFFFFFFF}"
-        );
+        for string in [
+            r#""\uDE00""#,
+            r#""\udbff""#,
+            // a trailing surrogate followed by a leading one
+            r#""\uDE00\uD83D""#,
+            r#""\uD83D\u0041""#,
+            r#""\uD83D\u{DE00}""#,
+            // the braced form does not form surrogate pairs
+            r#""\u{D83D}\u{DE00}""#,
+            // out of range
+            r#""\u{110000}""#,
+            r#""\u{FFFFFFFFFFFF}""#,
+        ] {
+            assert_eq!(error(&format!("{{ foo(arg: {string}) }}")).1, string);
+        }
         // in the path of an import
-        assert_eq!(error("#import Foo from \"\\uD800\"\n{ foo }").1, r"\uD800");
+        assert_eq!(
+            error("#import Foo from \"\\uD800\"\n{ foo }"),
+            (
+                "Parse error: unpaired surrogate in unicode escape sequence".into(),
+                r#""\uD800""#,
+            )
+        );
         // in type system documents too
         let source = r#"type Query { foo(arg: String = "\uD800"): String }"#;
         let err: PositionedError = parse_type_system_document(source, 0).unwrap_err().into();
-        assert_eq!(&source[err.position().unwrap().span()], r"\uD800");
+        assert_eq!(&source[err.position().unwrap().span()], r#""\uD800""#);
     }
+
     #[test]
     fn block_strings() {
         // common indentation, blank first and last lines, and the escaped delimiter
@@ -757,6 +897,10 @@ mod string_escapes {
             string_argument("\"\"\"\r\n\ta\r\tb\n\tc\r\n\"\"\""),
             "a\nb\nc"
         );
+        // on a single line
+        assert_eq!(string_argument("\"\"\" \ta \"\"\""), " \ta ");
+        assert_eq!(string_argument(r#"""" a \n\""" """"#), r#" a \n""" "#);
+        assert_eq!(string_argument("\"\"\" \t\"\"\""), "");
         assert_eq!(string_argument("\"\"\"\"\"\""), "");
         assert_eq!(string_argument("\"\"\"\n  \n\"\"\""), "");
     }
@@ -787,6 +931,250 @@ mod string_escapes {
             }
             .print_graphql(&mut writer);
             assert_eq!(string_argument(&printed), value, "printed as {printed}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod errors {
+    use crate::parser::{ParseError, parse_operation_document, parse_type_system_document};
+    use nitrogql_error::PositionedError;
+
+    fn check<T>(source: &str, result: Result<T, ParseError>, text: &str, message: &str) {
+        let Err(error) = result else {
+            panic!("expected an error: {source}");
+        };
+        let error: PositionedError = error.into();
+        assert_eq!(&source[error.position().unwrap().span()], text, "{source}");
+        assert_eq!(
+            error.into_inner().to_string(),
+            format!("Parse error: {message}"),
+            "{source}"
+        );
+    }
+
+    #[test]
+    fn operation_document() {
+        for (source, text, message) in [
+            ("", "", "Unexpected <EOF>."),
+            ("# comment", "", "Unexpected <EOF>."),
+            ("query {\n", "", "expected }"),
+            ("{ a: }", "}", "expected a Name"),
+            ("{ a(b: ) }", ")", "expected a valid Value"),
+            ("{ a(b: é) }", "é", "Unexpected character \"é\""),
+            // only the first line of an unterminated string
+            (
+                "{ a(b: \"abc) }\n{ b }",
+                "\"abc) }",
+                "unterminated string value",
+            ),
+            ("query Q($a: ) { a }", ")", "expected a type"),
+            // syntax that the parser accepts
+            ("{ a {} }", "{}", "expected a Selection"),
+            ("{ a() }", "()", "expected an Argument"),
+            ("{ a @b() }", "()", "expected an Argument"),
+            (
+                "fragment on on T { a }",
+                "on",
+                "a fragment cannot be named `on`",
+            ),
+            (
+                "{ a } type T { a: Int }",
+                "type T { a: Int }",
+                "expected an operation or a fragment",
+            ),
+        ] {
+            check(source, parse_operation_document(source, 0), text, message);
+        }
+    }
+
+    #[test]
+    fn type_system_document() {
+        for (source, text, message) in [
+            ("type T { a }", "}", "expected a Type"),
+            ("scalar A scalar", "", "expected a Name"),
+            // syntax that the parser accepts
+            (
+                "schema @a",
+                "schema @a",
+                "expected Root Operation Type Definition",
+            ),
+            (
+                "extend schema @a {}",
+                "extend schema @a {}",
+                "expected Root Operation Type Definition",
+            ),
+            (
+                "type T { a(): Int }",
+                "()",
+                "expected an Argument Definition",
+            ),
+            (
+                "directive @a on FIELD | FOO",
+                "FOO",
+                "expected valid Directive Location",
+            ),
+            (
+                "directive @a @b on FIELD",
+                "@b",
+                "directives on a directive definition are not supported",
+            ),
+            (
+                "extend directive @a @b",
+                "extend directive @a @b",
+                "extending a directive is not supported",
+            ),
+            (
+                "scalar A query { a }",
+                "query { a }",
+                "expected a type system definition or extension",
+            ),
+        ] {
+            check(source, parse_type_system_document(source, 0), text, message);
+        }
+    }
+
+    #[test]
+    fn deeply_nested() {
+        let nested = |depth| "{ a ".repeat(depth) + &"}".repeat(depth);
+        assert!(parse_operation_document(&nested(200), 0).is_ok());
+        // An error, not a stack overflow
+        let source = nested(100_000);
+        let message = "parser recursion limit reached";
+        check(&source, parse_operation_document(&source, 0), "", message);
+    }
+
+    #[test]
+    fn text_after_import() {
+        for (rest, text) in [
+            (";", ";"),
+            ("query Q { a }", "query"),
+            ("#import B from \"./b.graphql\"", ""),
+        ] {
+            let source = format!("#import A from \"./a.graphql\" {rest}\n{{ a }}");
+            let result = parse_operation_document(&source, 0);
+            if text.is_empty() {
+                // The rest is a comment.
+                assert_eq!(result.unwrap().definitions.len(), 2);
+            } else {
+                let message = "expected the end of the line after `#import`";
+                check(&source, result, text, message);
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_imports() {
+        use nitrogql_ast::operation_ext::ExecutableDefinitionExt;
+
+        let multiline = "`#import` must be on one line";
+        for (source, text, message) in [
+            (
+                "#import A from\n  \"./a.graphql\"\nquery Q { ...A }",
+                "#import A from",
+                multiline,
+            ),
+            (
+                "#import A from\r\n  \"./a.graphql\"\r\nquery Q { ...A }",
+                "#import A from",
+                multiline,
+            ),
+            (
+                "#import A from\n# note\n  \"./a.graphql\"\nquery Q { ...A }",
+                "#import A from",
+                multiline,
+            ),
+            (
+                "#import A,\n  B from \"./a.graphql\"\nquery Q { ...A ...B }",
+                "#import A,",
+                multiline,
+            ),
+            (
+                "#import *\nfrom \"./a.graphql\"\nquery Q { ...A }",
+                "#import *",
+                multiline,
+            ),
+            (
+                "#import\n  A from \"./a.graphql\"\nquery Q { ...A }",
+                "#import",
+                multiline,
+            ),
+            (
+                "#import Foo from \"./foo.graphql\n{ foo }",
+                "\"./foo.graphql",
+                "unterminated string value",
+            ),
+        ] {
+            check(source, parse_operation_document(source, 0), text, message);
+        }
+        // An incomplete `#import` comment before another `#import` and a description
+        // must not cross the next `#import` and falsely report a multi-line `#import`.
+        let doc = parse_operation_document(
+            "#import * from\n#import F from \"./f.graphql\"\n\"Fetch Foo\"\nquery Foo { ...F }",
+            0,
+        )
+        .unwrap();
+        assert_eq!(doc.definitions.len(), 2);
+        assert!(matches!(
+            &doc.definitions[0],
+            ExecutableDefinitionExt::Import(imp) if imp.path.value == "./f.graphql"
+        ));
+        assert!(matches!(
+            &doc.definitions[1],
+            ExecutableDefinitionExt::OperationDefinition(op)
+                if op.description.as_ref().is_some_and(|d| d.value == "Fetch Foo")
+        ));
+
+        // An inline comment after `from` must not look ahead into a following description.
+        let doc = parse_operation_document(
+            "#import * from # comment\n\"Fetch Foo\"\nquery Foo { foo }",
+            0,
+        )
+        .unwrap();
+        assert_eq!(doc.definitions.len(), 1);
+        assert!(matches!(
+            &doc.definitions[0],
+            ExecutableDefinitionExt::OperationDefinition(op)
+                if op.description.as_ref().is_some_and(|d| d.value == "Fetch Foo")
+        ));
+
+        // Ordinary comments inside definitions must not trigger multi-line `#import` errors.
+        for source in [
+            "query Q {\n  shipment(country:\n    # import country it came from\n    \"JP\"\n  )\n}",
+            "query Q(\n  # import country it ships from\n  \"ISO code\"\n  $c: String\n) { foo(c: $c) }",
+        ] {
+            let doc = parse_operation_document(source, 0).unwrap();
+            assert_eq!(doc.definitions.len(), 1, "{source}");
+        }
+
+        // Ordinary comments resembling `#import` in SDL must remain valid.
+        for source in [
+            "type Shipment {\n  # import country it came from\n  \"The origin\"\n  origin: String\n}",
+            "type Q { a: Int }\n# import the user from \"legacy\n# system\"",
+        ] {
+            let sdl = parse_type_system_document(source, 0).unwrap();
+            assert_eq!(sdl.definitions.len(), 1, "{source}");
+        }
+    }
+
+    #[test]
+    fn misplaced_imports() {
+        let import = "#import Foo from \"./foo.graphql\"";
+        let message = "`#import` can only be used in the top level of an operation document";
+        let source = format!("{{\n  {import} # comment\n  a\n}}");
+        check(
+            &source,
+            parse_operation_document(&source, 0),
+            import,
+            message,
+        );
+        for source in [import.to_owned(), format!("{import}\nscalar A")] {
+            check(
+                &source,
+                parse_type_system_document(&source, 0),
+                import,
+                message,
+            );
         }
     }
 }
