@@ -854,6 +854,48 @@ mod objects {
         ]
         "###);
     }
+
+    #[test]
+    fn no_fields() {
+        let doc = parse_to_type_system_document(
+            "
+            type MyType
+        ",
+        );
+        let errors = check_type_system_document(&doc);
+        assert_debug_snapshot!(errors, @r#"
+        [
+            CheckError {
+                position: Pos {
+                    line: 1,
+                    column: 17,
+                    start: 18,
+                    end: 24,
+                    file: 0,
+                    builtin: false,
+                },
+                message: TypeWithoutFields {
+                    name: "MyType",
+                },
+                additional_info: [],
+            },
+        ]
+        "#);
+    }
+
+    #[test]
+    fn fields_added_by_extension() {
+        let doc = parse_to_type_system_document(
+            "
+            type MyType
+            extend type MyType {
+                foo: String
+            }
+        ",
+        );
+        let errors = check_type_system_document(&doc);
+        assert_debug_snapshot!(errors, @"[]");
+    }
 }
 
 #[cfg(test)]
@@ -1410,6 +1452,49 @@ mod unions {
             },
         ]
         "###);
+    }
+
+    #[test]
+    fn no_members() {
+        let doc = parse_to_type_system_document(
+            "
+            union MyUnion
+        ",
+        );
+        let errors = check_type_system_document(&doc);
+        assert_debug_snapshot!(errors, @r#"
+        [
+            CheckError {
+                position: Pos {
+                    line: 1,
+                    column: 18,
+                    start: 19,
+                    end: 26,
+                    file: 0,
+                    builtin: false,
+                },
+                message: UnionWithoutMembers {
+                    name: "MyUnion",
+                },
+                additional_info: [],
+            },
+        ]
+        "#);
+    }
+
+    #[test]
+    fn members_added_by_extension() {
+        let doc = parse_to_type_system_document(
+            "
+            type MyType {
+                foo: String
+            }
+            union MyUnion
+            extend union MyUnion = MyType
+        ",
+        );
+        let errors = check_type_system_document(&doc);
+        assert_debug_snapshot!(errors, @"[]");
     }
 }
 

@@ -125,6 +125,15 @@ fn check_object(
         "OBJECT",
         result,
     );
+    // Valid syntax, as fields may be added by extensions, which are already merged here.
+    if object.fields.is_empty() {
+        result.push(
+            CheckErrorMessage::TypeWithoutFields {
+                name: object.name.to_string(),
+            }
+            .with_pos(*object.name.position()),
+        );
+    }
 
     let mut seen_fields = vec![];
     for f in object.fields.iter() {
@@ -314,6 +323,15 @@ fn check_union(
         "UNION",
         result,
     );
+    // Valid syntax, as members may be added by extensions, which are already merged here.
+    if union.members.is_empty() {
+        result.push(
+            CheckErrorMessage::UnionWithoutMembers {
+                name: union.name.to_string(),
+            }
+            .with_pos(*union.name.position()),
+        );
+    }
 
     let mut seen_members = vec![];
     for member in union.members.iter() {
