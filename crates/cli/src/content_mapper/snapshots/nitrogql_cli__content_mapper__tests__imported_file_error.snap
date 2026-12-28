@@ -3,4 +3,4 @@ source: crates/cli/src/content_mapper/tests.rs
 expression: "print_result(&result, \"fragment UserName on User {\", &root)"
 ---
 export type __NitrogqlFragments = {};
-// diagnostic 1001: "Parse error: expected Selection" at ""
+// diagnostic 1001: "Parse error: expected }" at ""

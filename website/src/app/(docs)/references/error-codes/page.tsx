@@ -17,7 +17,7 @@ const syntaxErrors: readonly ErrorCodeEntry[] = [
   {
     code: "nitrogql1001",
     description: "Syntax error in a GraphQL document.",
-    example: "Parse error: expected Selection",
+    example: "Parse error: expected a Selection",
   },
 ];
 
