@@ -131,24 +131,17 @@ impl<'a, 'src> SchemaTypeSource<'a, 'src> {
             .collect();
         // Unknown fragments may have the directives, too.
         // Errors for them are reported when looking for the directives.
-        let is_unknown_fragment = |name: &str| {
-            !fragment_definitions.contains_key(name)
-                && !is_imported_fragment(&options.fragment_imports, name)
-        };
-        let fragments_have_skip_or_include = fragment_definitions
-            .values()
-            .any(|def| has_skip_or_include(&def.selection_set, &is_unknown_fragment));
+        let fragments_have_skip_or_include = fragment_definitions.values().any(|def| {
+            has_skip_or_include(&def.selection_set, &|name| {
+                is_unknown_fragment(&fragment_definitions, options, name)
+            })
+        });
         Self {
             options,
             schema,
             fragment_definitions,
             fragments_have_skip_or_include,
         }
-    }
-
-    fn is_unknown_fragment(&self, name: &str) -> bool {
-        !self.fragment_definitions.contains_key(name)
-            && !is_imported_fragment(&self.options.fragment_imports, name)
     }
 
     fn type_printer_context(
@@ -168,7 +161,9 @@ impl<'a, 'src> SchemaTypeSource<'a, 'src> {
         selection_set: &SelectionSet,
     ) -> QueryTypePrinterContext<'_, 'src, Cow<'src, str>> {
         let has_skip_or_include = self.fragments_have_skip_or_include
-            || has_skip_or_include(selection_set, &|name| self.is_unknown_fragment(name));
+            || has_skip_or_include(selection_set, &|name| {
+                is_unknown_fragment(&self.fragment_definitions, self.options, name)
+            });
         self.type_printer_context(has_skip_or_include)
     }
 
@@ -234,6 +229,15 @@ impl<'a, 'src> SchemaTypeSource<'a, 'src> {
 /// Type of the data of given fragment, which refers to the tree exported from the module.
 fn rendered_exported_tree(fragment: &FragmentDefinition) -> TSType {
     render_type(TSType::Raw(exported_fragment_tree(fragment.name.name)))
+}
+
+fn is_unknown_fragment(
+    fragment_definitions: &HashMap<&str, &FragmentDefinition>,
+    options: &OperationTypePrinterOptions,
+    name: &str,
+) -> bool {
+    !fragment_definitions.contains_key(name)
+        && !is_imported_fragment(&options.fragment_imports, name)
 }
 
 /// Returns whether given selection set has `@skip` or `@include`.
@@ -374,6 +378,15 @@ impl<'a, 'src, F: Fn(&Pos) -> bool> PerDefinitionTypeSource<'a, 'src, F> {
         self.errors.into_inner()
     }
 
+    fn should_fallback(&self, position: &Pos) -> bool {
+        (self.use_fallback)(position) || self.failed.borrow().contains(position)
+    }
+
+    fn record_error(&self, position: &Pos, err: OperationTypePrinterError) {
+        self.failed.borrow_mut().insert(*position);
+        self.errors.borrow_mut().push(err);
+    }
+
     /// Returns `get_type()` for the definition at given position, or `fallback` if the
     /// definition falls back to `any`.
     fn type_for<T>(
@@ -382,12 +395,11 @@ impl<'a, 'src, F: Fn(&Pos) -> bool> PerDefinitionTypeSource<'a, 'src, F> {
         fallback: T,
         get_type: impl FnOnce() -> Result<T, OperationTypePrinterError>,
     ) -> T {
-        if (self.use_fallback)(position) || self.failed.borrow().contains(position) {
+        if self.should_fallback(position) {
             return fallback;
         }
         get_type().unwrap_or_else(|err| {
-            self.failed.borrow_mut().insert(*position);
-            self.errors.borrow_mut().push(err);
+            self.record_error(position, err);
             fallback
         })
     }
@@ -428,6 +440,42 @@ impl<F: Fn(&Pos) -> bool> OperationTypeSource for PerDefinitionTypeSource<'_, '_
                 self.schema.fragment_types(fragment, export_tree)
             }),
         )
+    }
+
+    fn print_operation_result_type(
+        &self,
+        operation: &OperationDefinition,
+        writer: &mut impl SourceMapWriter,
+    ) -> Result<(), Self::Error> {
+        if !self.should_fallback(&operation.position) {
+            // `SchemaTypeSource` computes the selection tree before writing, so on error
+            // nothing has been written to `writer` yet.
+            match self.schema.print_operation_result_type(operation, writer) {
+                Ok(()) => return Ok(()),
+                Err(err) => self.record_error(&operation.position, err),
+            }
+        }
+        TSType::Any.print_type(writer);
+        Ok(())
+    }
+
+    fn print_fragment_data_type(
+        &self,
+        fragment: &FragmentDefinition,
+        export_tree: bool,
+        writer: &mut impl SourceMapWriter,
+    ) -> Result<Option<TSType>, Self::Error> {
+        if !self.should_fallback(&fragment.position) {
+            match self
+                .schema
+                .print_fragment_data_type(fragment, export_tree, writer)
+            {
+                Ok(tree) => return Ok(tree),
+                Err(err) => self.record_error(&fragment.position, err),
+            }
+        }
+        TSType::Any.print_type(writer);
+        Ok(export_tree.then_some(TSType::Any))
     }
 }
 

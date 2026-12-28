@@ -1408,15 +1408,15 @@ mod direct_printing {
 
     use super::*;
     use crate::{
-        FragmentTypes, OperationTypePrinterError, OperationTypeSource, SchemaTypeSource,
+        FragmentTypes, OperationTypeSource, PerDefinitionTypeSource, SchemaTypeSource,
         print_types_with_source, ts_types::TSType,
     };
 
     /// Type source that does not override the methods that print types.
-    struct ViaTSType<'a, 'src>(SchemaTypeSource<'a, 'src>);
+    struct ViaTSType<S>(S);
 
-    impl OperationTypeSource for ViaTSType<'_, '_> {
-        type Error = OperationTypePrinterError;
+    impl<S: OperationTypeSource> OperationTypeSource for ViaTSType<S> {
+        type Error = S::Error;
         fn uses_schema_types(&self) -> bool {
             self.0.uses_schema_types()
         }
@@ -1487,6 +1487,59 @@ mod direct_printing {
             let mut via_ts_type = SpanWriter::new();
             print_types_with_source(&options, ViaTSType(types()), &doc, &mut via_ts_type).unwrap();
             assert_eq!(direct.into_parts(), via_ts_type.into_parts());
+        }
+    }
+
+    #[test]
+    fn per_definition_same_as_ts_type() {
+        let schema = type_system();
+        let schema = ast_to_type_system(&schema);
+        let doc = parse_operation_document(
+            r#"
+            query Valid($id: ID!) { me { id name } }
+            query ForcedFallback { me { id } }
+            query InvalidField { me { unknownField } }
+            fragment ValidFrag on User { id name }
+            fragment InvalidFrag on User { unknownField }
+            "#,
+            0,
+        )
+        .unwrap();
+        let (doc, _) = resolve_operation_extensions(doc).unwrap();
+        let fallback_pos = match &doc.definitions[1] {
+            nitrogql_ast::operation::ExecutableDefinition::OperationDefinition(op) => op.position,
+            _ => unreachable!(),
+        };
+        for export_fragment_trees in [false, true] {
+            let options = OperationTypePrinterOptions {
+                export_fragment_trees,
+                ..OperationTypePrinterOptions::default()
+            };
+            let source = || {
+                PerDefinitionTypeSource::new(&options, &schema, &doc, |pos| *pos == fallback_pos)
+            };
+            let mut direct = SpanWriter::new();
+            let direct_source =
+                print_types_with_source(&options, source(), &doc, &mut direct).unwrap();
+            let direct_errors: Vec<_> = direct_source
+                .into_errors()
+                .into_iter()
+                .map(|e| e.message.to_string())
+                .collect();
+
+            let mut via_ts_type = SpanWriter::new();
+            let ViaTSType(via_source) =
+                print_types_with_source(&options, ViaTSType(source()), &doc, &mut via_ts_type)
+                    .unwrap();
+            let via_errors: Vec<_> = via_source
+                .into_errors()
+                .into_iter()
+                .map(|e| e.message.to_string())
+                .collect();
+
+            assert_eq!(direct.into_parts(), via_ts_type.into_parts());
+            assert_eq!(direct_errors, via_errors);
+            assert_eq!(direct_errors.len(), 2);
         }
     }
 
