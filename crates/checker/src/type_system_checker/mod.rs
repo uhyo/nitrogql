@@ -1,11 +1,15 @@
+use std::borrow::Cow;
+
+use graphql_type_system::Schema;
 use nitrogql_ast::{
-    base::{HasPos, Ident},
+    base::{HasPos, Ident, Pos},
     type_system::{
         ArgumentsDefinition, DirectiveDefinition, EnumTypeDefinition, InputObjectTypeDefinition,
         InterfaceTypeDefinition, ObjectTypeDefinition, ScalarTypeDefinition, SchemaDefinition,
         TypeDefinition, TypeSystemDefinition, TypeSystemDocument, UnionTypeDefinition,
     },
 };
+use rustc_hash::FxHashSet;
 
 use self::{
     check_directive_recursion::check_directive_recursion, interfaces::check_valid_implementation,
@@ -16,7 +20,9 @@ use super::{
     error::{CheckError, CheckErrorMessage},
     types::inout_kind_of_type,
 };
-use nitrogql_semantics::{DefinitionMap, generate_definition_map};
+use nitrogql_semantics::{
+    DefinitionMap, generate_definition_map, generate_definition_map_with_schema,
+};
 
 mod check_directive_recursion;
 mod interfaces;
@@ -25,37 +31,54 @@ mod tests;
 
 /// Checks for invalid type system definition document.
 pub fn check_type_system_document(document: &TypeSystemDocument) -> Vec<CheckError> {
-    let definition_map = generate_definition_map(document);
+    check_with_definition_map(document, &generate_definition_map(document))
+}
 
+/// Same as [`check_type_system_document`], but uses a schema
+/// that is already generated from the document.
+pub fn check_type_system_document_with_schema<'a>(
+    document: &'a TypeSystemDocument<'a>,
+    schema: &'a Schema<Cow<'a, str>, Pos>,
+) -> Vec<CheckError> {
+    check_with_definition_map(
+        document,
+        &generate_definition_map_with_schema(document, schema),
+    )
+}
+
+fn check_with_definition_map(
+    document: &TypeSystemDocument,
+    definition_map: &DefinitionMap,
+) -> Vec<CheckError> {
     let mut result = vec![];
 
     for def in document.definitions.iter() {
         match def {
             TypeSystemDefinition::SchemaDefinition(d) => {
-                check_schema(d, &definition_map, &mut result);
+                check_schema(d, definition_map, &mut result);
             }
             TypeSystemDefinition::TypeDefinition(d) => match d {
                 TypeDefinition::Scalar(d) => {
-                    check_scalar(d, &definition_map, &mut result);
+                    check_scalar(d, definition_map, &mut result);
                 }
                 TypeDefinition::Object(d) => {
-                    check_object(d, &definition_map, &mut result);
+                    check_object(d, definition_map, &mut result);
                 }
                 TypeDefinition::Interface(d) => {
-                    check_interface(d, &definition_map, &mut result);
+                    check_interface(d, definition_map, &mut result);
                 }
                 TypeDefinition::Union(d) => {
-                    check_union(d, &definition_map, &mut result);
+                    check_union(d, definition_map, &mut result);
                 }
                 TypeDefinition::Enum(d) => {
-                    check_enum(d, &definition_map, &mut result);
+                    check_enum(d, definition_map, &mut result);
                 }
                 TypeDefinition::InputObject(d) => {
-                    check_input_object(d, &definition_map, &mut result);
+                    check_input_object(d, definition_map, &mut result);
                 }
             },
             TypeSystemDefinition::DirectiveDefinition(d) => {
-                check_directive(d, &definition_map, &mut result);
+                check_directive(d, definition_map, &mut result);
             }
         }
     }
@@ -135,17 +158,15 @@ fn check_object(
         );
     }
 
-    let mut seen_fields = vec![];
+    let mut seen_fields = FxHashSet::default();
     for f in object.fields.iter() {
-        if seen_fields.contains(&f.name.name) {
+        if !seen_fields.insert(f.name.name) {
             result.push(
                 CheckErrorMessage::DuplicatedName {
                     name: f.name.to_string(),
                 }
                 .with_pos(*f.name.position()),
             );
-        } else {
-            seen_fields.push(f.name.name);
         }
         if name_starts_with_unscounsco(&f.name) {
             result.push(CheckErrorMessage::UnscoUnsco.with_pos(*f.name.position()));
@@ -233,17 +254,15 @@ fn check_interface(
         result,
     );
 
-    let mut seen_fields = vec![];
+    let mut seen_fields = FxHashSet::default();
     for f in interface.fields.iter() {
-        if seen_fields.contains(&f.name.name) {
+        if !seen_fields.insert(f.name.name) {
             result.push(
                 CheckErrorMessage::DuplicatedName {
                     name: f.name.to_string(),
                 }
                 .with_pos(*f.name.position()),
             );
-        } else {
-            seen_fields.push(f.name.name);
         }
         if name_starts_with_unscounsco(&f.name) {
             result.push(CheckErrorMessage::UnscoUnsco.with_pos(*f.name.position()));
@@ -333,17 +352,15 @@ fn check_union(
         );
     }
 
-    let mut seen_members = vec![];
+    let mut seen_members = FxHashSet::default();
     for member in union.members.iter() {
-        if seen_members.contains(&member.name) {
+        if !seen_members.insert(member.name) {
             result.push(
                 CheckErrorMessage::DuplicatedName {
                     name: member.name.to_owned(),
                 }
                 .with_pos(member.position),
             );
-        } else {
-            seen_members.push(member.name);
         }
         // The member types of a Union type must all be Object base types;
         let member_type_def = definitions.types.get(member.name);
@@ -386,17 +403,15 @@ fn check_enum(
         result,
     );
 
-    let mut seen_values = vec![];
+    let mut seen_values = FxHashSet::default();
     for v in enum_def.values.iter() {
-        if seen_values.contains(&v.name.name) {
+        if !seen_values.insert(v.name.name) {
             result.push(
                 CheckErrorMessage::DuplicatedName {
                     name: v.name.to_string(),
                 }
                 .with_pos(v.name.position),
             );
-        } else {
-            seen_values.push(v.name.name);
         }
         check_directives(
             &definitions.type_system,
@@ -425,17 +440,15 @@ fn check_input_object(
     );
 
     let is_one_of = input.directives.iter().any(|d| d.name.name == "oneOf");
-    let mut seen_fields = vec![];
+    let mut seen_fields = FxHashSet::default();
     for f in input.fields.iter() {
-        if seen_fields.contains(&f.name.name) {
+        if !seen_fields.insert(f.name.name) {
             result.push(
                 CheckErrorMessage::DuplicatedName {
                     name: f.name.to_string(),
                 }
                 .with_pos(f.name.position),
             )
-        } else {
-            seen_fields.push(f.name.name);
         }
         if name_starts_with_unscounsco(&f.name) {
             result.push(CheckErrorMessage::UnscoUnsco.with_pos(f.name.position));

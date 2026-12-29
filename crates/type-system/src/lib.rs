@@ -4,6 +4,8 @@ mod definitions;
 mod node;
 mod root_types;
 mod schema;
+#[cfg(test)]
+mod tests;
 mod text;
 mod r#type;
 

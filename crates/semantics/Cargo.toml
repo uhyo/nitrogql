@@ -10,8 +10,8 @@ nitrogql-ast = { path = "../ast" }
 nitrogql-error = { path = "../error" }
 nitrogql-utils = { path = "../utils" }
 graphql-type-system = { path = "../type-system" }
-indexmap = "2.14.0"
 log = "0.4.33"
+rustc-hash = "2.1.5"
 thiserror = "2.0.18"
 
 [dev-dependencies]

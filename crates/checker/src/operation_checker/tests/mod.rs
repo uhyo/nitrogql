@@ -3,10 +3,12 @@ use std::borrow::Cow;
 use graphql_builtins::generate_builtins;
 use graphql_type_system::Schema;
 use nitrogql_ast::{OperationDocumentExt, TypeSystemDocument, base::Pos};
-use nitrogql_parser::parse_type_system_document;
-use nitrogql_semantics::{resolve_operation_extensions, resolve_schema_extensions};
+use nitrogql_parser::{parse_operation_document, parse_type_system_document};
+use nitrogql_semantics::{
+    ast_to_type_system, resolve_operation_extensions, resolve_schema_extensions,
+};
 
-use crate::{CheckError, OperationCheckContext, check_operation_document};
+use crate::{CheckError, CheckErrorMessage, OperationCheckContext, check_operation_document};
 
 mod operations {
     use std::borrow::Cow;
@@ -1794,6 +1796,68 @@ mod field_merging {
             "
         ));
     }
+}
+
+/// Types with many fields are looked up in a different way.
+#[test]
+fn type_with_many_fields() {
+    let fields: String = (0..100).map(|idx| format!("f{idx}: Int ")).collect();
+    let schema_source = format!("type Query {{ {fields} query: Query! }}");
+    let messages = |source: &str| -> Vec<_> {
+        let schema = ast_to_type_system(&parse_to_type_system_document(&schema_source));
+        let doc = parse_operation_document(source, 0).unwrap();
+        test_check(schema, doc)
+            .into_iter()
+            .map(|err| err.message.to_string())
+            .collect()
+    };
+    assert!(messages("{ f0 f99 __typename query { f50 __typename } }").is_empty());
+    assert_eq!(
+        messages("{ f100 query { unknown } }"),
+        [
+            "Field 'f100' is not found on type 'Query'",
+            "Field 'unknown' is not found on type 'Query'",
+        ]
+    );
+}
+
+#[test]
+fn fragment_spread_multiple_times() {
+    let schema_source = "type Query { a: Int query: Query! }";
+    let recursions = |source: &str| {
+        let schema = ast_to_type_system(&parse_to_type_system_document(schema_source));
+        let doc = parse_operation_document(source, 0).unwrap();
+        test_check(schema, doc)
+            .into_iter()
+            .filter(|err| {
+                matches!(
+                    err.message,
+                    CheckErrorMessage::RecursingFragmentSpread { .. }
+                )
+            })
+            .count()
+    };
+    // The same fragment can be spread again after it, including in a fragment spread later.
+    assert_eq!(
+        recursions(
+            "
+            { ...A ...B query { ...A } }
+            fragment A on Query { a }
+            fragment B on Query { ...A query { ...A } }
+            "
+        ),
+        0
+    );
+    assert_eq!(
+        recursions(
+            "
+            { ...A }
+            fragment A on Query { a query { ...B } }
+            fragment B on Query { query { ...A } }
+            "
+        ),
+        1
+    );
 }
 
 fn parse_to_type_system_document(source: &str) -> TypeSystemDocument<'_> {

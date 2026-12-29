@@ -1,10 +1,14 @@
 use insta::assert_snapshot;
 use nitrogql_ast::TypeSystemDocument;
 use nitrogql_introspection::schema_from_introspection_json;
+use nitrogql_parser::parse_type_system_document;
 use nitrogql_printer::GraphQLPrinter;
 use sourcemap_writer::JustWriter;
 
-use crate::type_system_to_ast;
+use crate::{
+    ast_to_type_system, direct_fields_of_output_type, find_field_of_output_type,
+    is_composite_output_type, resolve_schema_extensions, type_system_to_ast,
+};
 
 #[test]
 fn introspection_to_ast() {
@@ -458,4 +462,37 @@ fn print_ast(ast: &TypeSystemDocument) -> String {
     let mut writer = JustWriter::new(&mut buf);
     ast.print_graphql(&mut writer);
     buf
+}
+
+#[test]
+fn find_field_is_same_as_direct_fields() {
+    let doc = parse_type_system_document(
+        "
+        type Object { a: Int b: String }
+        interface Interface { a: Int }
+        union Union = Object
+        type Reserved { __typename: Int }
+        enum Enum { A }
+        scalar Scalar
+        input Input { a: Int }
+        ",
+        0,
+    )
+    .unwrap();
+    let schema = ast_to_type_system(&resolve_schema_extensions(doc).unwrap());
+    for (type_name, ty) in schema.iter_types() {
+        let fields = direct_fields_of_output_type(&**ty);
+        assert_eq!(is_composite_output_type(ty), fields.is_some());
+        for field_name in ["a", "b", "__typename", "unknown"] {
+            let expected = fields
+                .iter()
+                .flatten()
+                .find(|field| field.name == field_name);
+            assert_eq!(
+                find_field_of_output_type(ty, field_name).map(|field| format!("{field:?}")),
+                expected.map(|field| format!("{field:?}")),
+                "{type_name}.{field_name}"
+            );
+        }
+    }
 }

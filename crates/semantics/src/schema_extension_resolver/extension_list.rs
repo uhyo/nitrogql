@@ -1,4 +1,4 @@
-use indexmap::IndexMap;
+use rustc_hash::FxHashMap;
 use thiserror::Error;
 
 use nitrogql_ast::base::{HasPos, Pos};
@@ -6,7 +6,10 @@ use nitrogql_error::{ErrorCode, PositionedError};
 
 pub struct ExtensionList<'a, OriginalType: HasPos, ExtensionType: HasPos> {
     name_of_elem: &'a str,
-    items: IndexMap<Option<String>, ExtensionItem<OriginalType, ExtensionType>>,
+    /// Items in order of first appearance.
+    items: Vec<ExtensionItem<OriginalType, ExtensionType>>,
+    /// Indices of `items` by name.
+    indices: FxHashMap<Option<&'a str>, usize>,
 }
 
 struct ExtensionItem<OriginalType, ExtensionType> {
@@ -70,22 +73,30 @@ impl From<ExtensionError> for PositionedError {
     }
 }
 
-impl<OriginalType: HasPos, ExtensionType: HasPos> ExtensionList<'_, OriginalType, ExtensionType> {
-    pub fn new(name_of_elem: &str) -> ExtensionList<'_, OriginalType, ExtensionType> {
+impl<'a, OriginalType: HasPos, ExtensionType: HasPos>
+    ExtensionList<'a, OriginalType, ExtensionType>
+{
+    pub fn new(name_of_elem: &'a str) -> Self {
         ExtensionList {
             name_of_elem,
-            items: IndexMap::new(),
+            items: vec![],
+            indices: FxHashMap::default(),
         }
     }
 
-    pub fn set_original(&mut self, original: OriginalType) -> Result<(), ExtensionError> {
-        let name = original.name().map(|str| str.to_owned());
-        let item = self.items.entry(name.clone()).or_default();
+    /// `name` is the name of the element, or None if it has no name.
+    pub fn set_original(
+        &mut self,
+        name: Option<&'a str>,
+        original: OriginalType,
+    ) -> Result<(), ExtensionError> {
+        let name_of_elem = self.name_of_elem;
+        let item = self.item_mut(name);
         if let Some(ref first) = item.original {
             return Err(ExtensionError {
                 message: Box::new(ExtensionErrorMessage::DuplicateOriginal {
-                    name_of_elem: self.name_of_elem.to_owned(),
-                    name: name.unwrap_or_default(),
+                    name_of_elem: name_of_elem.to_owned(),
+                    name: name.unwrap_or_default().to_owned(),
                     first: *first.position(),
                     second: *original.position(),
                 }),
@@ -94,10 +105,20 @@ impl<OriginalType: HasPos, ExtensionType: HasPos> ExtensionList<'_, OriginalType
         item.original = Some(original);
         Ok(())
     }
-    pub fn add_extension(&mut self, extension: ExtensionType) {
-        let name = extension.name().map(|str| str.to_owned());
-        let item = self.items.entry(name).or_default();
-        item.extensions.push(extension);
+    /// `name` is the name of the extended element, or None if it has no name.
+    pub fn add_extension(&mut self, name: Option<&'a str>, extension: ExtensionType) {
+        self.item_mut(name).extensions.push(extension);
+    }
+
+    fn item_mut(
+        &mut self,
+        name: Option<&'a str>,
+    ) -> &mut ExtensionItem<OriginalType, ExtensionType> {
+        let idx = *self.indices.entry(name).or_insert_with(|| {
+            self.items.push(ExtensionItem::default());
+            self.items.len() - 1
+        });
+        &mut self.items[idx]
     }
 
     pub fn into_original_and_extensions(
@@ -106,7 +127,7 @@ impl<OriginalType: HasPos, ExtensionType: HasPos> ExtensionList<'_, OriginalType
         let result: Result<Vec<_>, _> = self
             .items
             .into_iter()
-            .filter_map(|(_, item)| match item.original {
+            .filter_map(|item| match item.original {
                 None => match item.extensions.into_iter().next() {
                     None => None,
                     Some(first) => Some(Err(ExtensionError {
@@ -120,7 +141,8 @@ impl<OriginalType: HasPos, ExtensionType: HasPos> ExtensionList<'_, OriginalType
             })
             .collect();
         let mut result = result?;
-        // Sort by AST position for stable results
+        // Sort by AST position for stable results.
+        // Built-in definitions have the same position, so they are kept in order of appearance.
         result.sort_by_key(|(orig, _)| *orig.position());
         Ok(result)
     }

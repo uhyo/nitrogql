@@ -334,6 +334,9 @@ dependencies = [
 [[package]]
 name = "graphql-type-system"
 version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+]
 
 [[package]]
 name = "hashbrown"
@@ -529,6 +532,7 @@ dependencies = [
  "nitrogql-error",
  "nitrogql-parser",
  "nitrogql-semantics",
+ "rustc-hash",
  "thiserror",
 ]
 
@@ -681,7 +685,6 @@ name = "nitrogql-semantics"
 version = "0.1.0"
 dependencies = [
  "graphql-type-system",
- "indexmap",
  "insta",
  "log",
  "nitrogql-ast",
@@ -690,6 +693,7 @@ dependencies = [
  "nitrogql-parser",
  "nitrogql-printer",
  "nitrogql-utils",
+ "rustc-hash",
  "sourcemap-writer",
  "thiserror",
 ]

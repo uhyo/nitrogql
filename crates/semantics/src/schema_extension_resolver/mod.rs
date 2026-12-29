@@ -25,52 +25,52 @@ pub fn resolve_schema_extensions(
     for def in document.definitions {
         match def {
             TypeSystemDefinitionOrExtension::SchemaDefinition(schema) => {
-                schema_list.set_original(schema)?;
+                schema_list.set_original(None, schema)?;
             }
             TypeSystemDefinitionOrExtension::TypeDefinition(def) => match def {
                 TypeDefinition::Scalar(def) => {
-                    scalar_list.set_original(def)?;
+                    scalar_list.set_original(Some(def.name.name), def)?;
                 }
                 TypeDefinition::Object(def) => {
-                    object_list.set_original(def)?;
+                    object_list.set_original(Some(def.name.name), def)?;
                 }
                 TypeDefinition::Interface(def) => {
-                    interface_list.set_original(def)?;
+                    interface_list.set_original(Some(def.name.name), def)?;
                 }
                 TypeDefinition::Union(def) => {
-                    union_list.set_original(def)?;
+                    union_list.set_original(Some(def.name.name), def)?;
                 }
                 TypeDefinition::Enum(def) => {
-                    enum_list.set_original(def)?;
+                    enum_list.set_original(Some(def.name.name), def)?;
                 }
                 TypeDefinition::InputObject(def) => {
-                    input_object_list.set_original(def)?;
+                    input_object_list.set_original(Some(def.name.name), def)?;
                 }
             },
             TypeSystemDefinitionOrExtension::DirectiveDefinition(def) => {
                 directive_list.push(def);
             }
             TypeSystemDefinitionOrExtension::SchemaExtension(schema) => {
-                schema_list.add_extension(schema);
+                schema_list.add_extension(None, schema);
             }
             TypeSystemDefinitionOrExtension::TypeExtension(def) => match def {
                 TypeExtension::Scalar(def) => {
-                    scalar_list.add_extension(def);
+                    scalar_list.add_extension(Some(def.name.name), def);
                 }
                 TypeExtension::Object(def) => {
-                    object_list.add_extension(def);
+                    object_list.add_extension(Some(def.name.name), def);
                 }
                 TypeExtension::Interface(def) => {
-                    interface_list.add_extension(def);
+                    interface_list.add_extension(Some(def.name.name), def);
                 }
                 TypeExtension::Union(def) => {
-                    union_list.add_extension(def);
+                    union_list.add_extension(Some(def.name.name), def);
                 }
                 TypeExtension::Enum(def) => {
-                    enum_list.add_extension(def);
+                    enum_list.add_extension(Some(def.name.name), def);
                 }
                 TypeExtension::InputObject(def) => {
-                    input_object_list.add_extension(def);
+                    input_object_list.add_extension(Some(def.name.name), def);
                 }
             },
         }
@@ -129,259 +129,75 @@ pub fn resolve_schema_extensions(
 }
 
 fn merge_schema_definition<'a>(
-    input: (SchemaDefinition<'a>, Vec<SchemaExtension<'a>>),
+    (mut original, extensions): (SchemaDefinition<'a>, Vec<SchemaExtension<'a>>),
 ) -> SchemaDefinition<'a> {
-    let (
-        SchemaDefinition {
-            description,
-            position,
-            directives,
-            definitions,
-        },
-        extensions,
-    ) = input;
-    let (ext_directives, ext_definitions) =
-        unzip2(extensions, |ext| (ext.directives, ext.definitions));
-    SchemaDefinition {
-        description,
-        position,
-        directives: directives
-            .into_iter()
-            .chain(ext_directives.into_iter().flatten())
-            .collect(),
-        definitions: definitions
-            .into_iter()
-            .chain(ext_definitions.into_iter().flatten())
-            .collect(),
+    for extension in extensions {
+        original.directives.extend(extension.directives);
+        original.definitions.extend(extension.definitions);
     }
+    original
 }
 
 fn merge_scalar_definition<'a>(
-    input: (ScalarTypeDefinition<'a>, Vec<ScalarTypeExtension<'a>>),
+    (mut original, extensions): (ScalarTypeDefinition<'a>, Vec<ScalarTypeExtension<'a>>),
 ) -> ScalarTypeDefinition<'a> {
-    let (
-        ScalarTypeDefinition {
-            description,
-            position,
-            name,
-            directives,
-            scalar_keyword,
-        },
-        extensions,
-    ) = input;
-
-    ScalarTypeDefinition {
-        description,
-        position,
-        name,
-        directives: directives
-            .into_iter()
-            .chain(extensions.into_iter().flat_map(|ext| ext.directives))
-            .collect(),
-        scalar_keyword,
+    for extension in extensions {
+        original.directives.extend(extension.directives);
     }
+    original
 }
 
 fn merge_object_type_definition<'a>(
-    input: (ObjectTypeDefinition<'a>, Vec<ObjectTypeExtension<'a>>),
+    (mut original, extensions): (ObjectTypeDefinition<'a>, Vec<ObjectTypeExtension<'a>>),
 ) -> ObjectTypeDefinition<'a> {
-    let (
-        ObjectTypeDefinition {
-            description,
-            position,
-            name,
-            implements,
-            fields,
-            directives,
-            type_keyword,
-        },
-        extensions,
-    ) = input;
-    let (ext_implements, ext_fields, ext_directives) = unzip3(extensions, |ext| {
-        (ext.implements, ext.fields, ext.directives)
-    });
-
-    ObjectTypeDefinition {
-        description,
-        position,
-        name,
-        implements: implements
-            .into_iter()
-            .chain(ext_implements.into_iter().flatten())
-            .collect(),
-        fields: fields
-            .into_iter()
-            .chain(ext_fields.into_iter().flatten())
-            .collect(),
-        directives: directives
-            .into_iter()
-            .chain(ext_directives.into_iter().flatten())
-            .collect(),
-        type_keyword,
+    for extension in extensions {
+        original.implements.extend(extension.implements);
+        original.fields.extend(extension.fields);
+        original.directives.extend(extension.directives);
     }
+    original
 }
 
 fn merge_interface_definition<'a>(
-    input: (InterfaceTypeDefinition<'a>, Vec<InterfaceTypeExtension<'a>>),
+    (mut original, extensions): (InterfaceTypeDefinition<'a>, Vec<InterfaceTypeExtension<'a>>),
 ) -> InterfaceTypeDefinition<'a> {
-    let (
-        InterfaceTypeDefinition {
-            description,
-            position,
-            name,
-            implements,
-            fields,
-            directives,
-            interface_keyword,
-        },
-        extensions,
-    ) = input;
-    let (ext_implements, ext_fields, ext_directives) = unzip3(extensions, |ext| {
-        (ext.implements, ext.fields, ext.directives)
-    });
-
-    InterfaceTypeDefinition {
-        description,
-        position,
-        name,
-        implements: implements
-            .into_iter()
-            .chain(ext_implements.into_iter().flatten())
-            .collect(),
-        fields: fields
-            .into_iter()
-            .chain(ext_fields.into_iter().flatten())
-            .collect(),
-        directives: directives
-            .into_iter()
-            .chain(ext_directives.into_iter().flatten())
-            .collect(),
-        interface_keyword,
+    for extension in extensions {
+        original.implements.extend(extension.implements);
+        original.fields.extend(extension.fields);
+        original.directives.extend(extension.directives);
     }
+    original
 }
 
 fn merge_union_definition<'a>(
-    input: (UnionTypeDefinition<'a>, Vec<UnionTypeExtension<'a>>),
+    (mut original, extensions): (UnionTypeDefinition<'a>, Vec<UnionTypeExtension<'a>>),
 ) -> UnionTypeDefinition<'a> {
-    let (
-        UnionTypeDefinition {
-            description,
-            position,
-            name,
-            members,
-            directives,
-            union_keyword,
-        },
-        extensions,
-    ) = input;
-    let (ext_members, ext_directives) = unzip2(extensions, |ext| (ext.members, ext.directives));
-
-    UnionTypeDefinition {
-        description,
-        position,
-        name,
-        members: members
-            .into_iter()
-            .chain(ext_members.into_iter().flatten())
-            .collect(),
-        directives: directives
-            .into_iter()
-            .chain(ext_directives.into_iter().flatten())
-            .collect(),
-        union_keyword,
+    for extension in extensions {
+        original.members.extend(extension.members);
+        original.directives.extend(extension.directives);
     }
+    original
 }
 
 fn merge_enum_definition<'a>(
-    input: (EnumTypeDefinition<'a>, Vec<EnumTypeExtension<'a>>),
+    (mut original, extensions): (EnumTypeDefinition<'a>, Vec<EnumTypeExtension<'a>>),
 ) -> EnumTypeDefinition<'a> {
-    let (
-        EnumTypeDefinition {
-            description,
-            position,
-            name,
-            values,
-            directives,
-            enum_keyword,
-        },
-        extensions,
-    ) = input;
-    let (ext_values, ext_directives) = unzip2(extensions, |ext| (ext.values, ext.directives));
-
-    EnumTypeDefinition {
-        description,
-        position,
-        name,
-        values: values
-            .into_iter()
-            .chain(ext_values.into_iter().flatten())
-            .collect(),
-        directives: directives
-            .into_iter()
-            .chain(ext_directives.into_iter().flatten())
-            .collect(),
-        enum_keyword,
+    for extension in extensions {
+        original.values.extend(extension.values);
+        original.directives.extend(extension.directives);
     }
+    original
 }
 
 fn merge_input_object_definition<'a>(
-    input: (
+    (mut original, extensions): (
         InputObjectTypeDefinition<'a>,
         Vec<InputObjectTypeExtension<'a>>,
     ),
 ) -> InputObjectTypeDefinition<'a> {
-    let (
-        InputObjectTypeDefinition {
-            description,
-            position,
-            name,
-            fields,
-            directives,
-            input_keyword,
-        },
-        extensions,
-    ) = input;
-    let (ext_fields, ext_directives) = unzip2(extensions, |ext| (ext.fields, ext.directives));
-
-    InputObjectTypeDefinition {
-        description,
-        position,
-        name,
-        fields: fields
-            .into_iter()
-            .chain(ext_fields.into_iter().flatten())
-            .collect(),
-        directives: directives
-            .into_iter()
-            .chain(ext_directives.into_iter().flatten())
-            .collect(),
-        input_keyword,
+    for extension in extensions {
+        original.fields.extend(extension.fields);
+        original.directives.extend(extension.directives);
     }
-}
-
-fn unzip2<T, A, B>(iter: impl IntoIterator<Item = T>, f: impl Fn(T) -> (A, B)) -> (Vec<A>, Vec<B>) {
-    let mut result_a = vec![];
-    let mut result_b = vec![];
-    for t in iter {
-        let (a, b) = f(t);
-        result_a.push(a);
-        result_b.push(b);
-    }
-    (result_a, result_b)
-}
-
-fn unzip3<T, A, B, C>(
-    iter: impl IntoIterator<Item = T>,
-    f: impl Fn(T) -> (A, B, C),
-) -> (Vec<A>, Vec<B>, Vec<C>) {
-    let mut result_a = vec![];
-    let mut result_b = vec![];
-    let mut result_c = vec![];
-    for t in iter {
-        let (a, b, c) = f(t);
-        result_a.push(a);
-        result_b.push(b);
-        result_c.push(c);
-    }
-    (result_a, result_b, result_c)
+    original
 }

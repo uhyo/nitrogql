@@ -24,6 +24,9 @@ pub fn resolve_operation_imports<'src>(
     document: (&Path, &OperationDocument<'src>, &OperationExtension<'src>),
     operation_resolver: &impl OperationResolver<'src>,
 ) -> Result<OperationDocument<'src>, ExtensionError> {
+    if document.2.imports.is_empty() {
+        return Ok(document.1.clone());
+    }
     let mut definitions: Vec<_> = document.1.definitions.to_vec();
     // The document itself may be imported back through a cycle of imports.
     let document_path = normalize_path(document.0);

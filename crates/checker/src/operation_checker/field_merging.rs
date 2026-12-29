@@ -1,7 +1,7 @@
 //! Implements the Field Selection Merging rule.
 //! https://spec.graphql.org/October2021/#sec-Field-Selection-Merging
 
-use std::{borrow::Cow, collections::HashMap};
+use std::borrow::Cow;
 
 use graphql_type_system::{Field, Node, Text, Type, TypeDefinition};
 use nitrogql_ast::{
@@ -9,7 +9,8 @@ use nitrogql_ast::{
     selection_set::{Field as SelectionField, Selection, SelectionSet},
     value::{Arguments, Value},
 };
-use nitrogql_semantics::direct_fields_of_output_type;
+use nitrogql_semantics::find_field_of_output_type;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{OperationCheckContext, fragment_map::FragmentMap};
 use crate::error::{CheckError, CheckErrorMessage, FieldConflictReason};
@@ -21,7 +22,7 @@ pub struct FieldMergeChecker<'a, 'src, S> {
     context: &'a OperationCheckContext<'a, 'src, S>,
     /// Cache of compared field pairs.
     /// Key is (first field, second field, whether their parents are mutually exclusive).
-    cache: HashMap<FieldPair<'src>, Option<Conflict>>,
+    cache: FxHashMap<FieldPair<'src>, Option<Conflict>>,
 }
 
 type FieldPair<'src> = (
@@ -45,14 +46,14 @@ struct CollectedField<'a, 'src, S: Clone> {
 /// Fields collected from a selection set, grouped by response name in order of appearance.
 struct CollectedFields<'a, 'src, S: Clone> {
     groups: Vec<(&'a str, Vec<CollectedField<'a, 'src, S>>)>,
-    indices: HashMap<&'a str, usize>,
+    indices: FxHashMap<&'a str, usize>,
 }
 
 impl<'a, 'src, S: Clone> CollectedFields<'a, 'src, S> {
     fn new() -> Self {
         Self {
             groups: vec![],
-            indices: HashMap::new(),
+            indices: FxHashMap::default(),
         }
     }
 
@@ -88,7 +89,7 @@ impl<'a, 'src, S: Text<'src>> FieldMergeChecker<'a, 'src, S> {
         Self {
             fragment_map,
             context,
-            cache: HashMap::new(),
+            cache: FxHashMap::default(),
         }
     }
 
@@ -100,9 +101,11 @@ impl<'a, 'src, S: Text<'src>> FieldMergeChecker<'a, 'src, S> {
         selection_set: &'a SelectionSet<'src>,
         result: &mut Vec<CheckError>,
     ) {
-        let mut fields = CollectedFields::new();
-        self.collect_fields(parent_type, selection_set, None, &mut vec![], &mut fields);
-        self.find_conflicts_within(&fields, result);
+        if !has_only_distinct_fields(selection_set) {
+            let mut fields = CollectedFields::new();
+            self.collect_fields(parent_type, selection_set, None, &mut vec![], &mut fields);
+            self.find_conflicts_within(&fields, result);
+        }
         self.check_nested_selection_sets(parent_type, selection_set, result);
     }
 
@@ -155,9 +158,8 @@ impl<'a, 'src, S: Text<'src>> FieldMergeChecker<'a, 'src, S> {
         for selection in selection_set.selections.iter() {
             match selection {
                 Selection::Field(field) => {
-                    let response_name = field.alias.unwrap_or(field.name).name;
                     result.push(
-                        response_name,
+                        response_name(field),
                         CollectedField {
                             parent_type,
                             selection: field,
@@ -284,12 +286,7 @@ impl<'a, 'src, S: Text<'src>> FieldMergeChecker<'a, 'src, S> {
             reason,
             fields: [first, second].map(|field| {
                 (
-                    field
-                        .selection
-                        .alias
-                        .unwrap_or(field.selection.name)
-                        .name
-                        .to_owned(),
+                    response_name(field.selection).to_owned(),
                     field_position(field.selection),
                 )
             }),
@@ -424,9 +421,24 @@ fn find_field_definition<'a, 'src, S: Text<'src>>(
     parent_type: &'a Node<TypeDefinition<S, Pos>, Pos>,
     field: &SelectionField<'src>,
 ) -> Option<Cow<'a, Field<S, Pos>>> {
-    direct_fields_of_output_type(&**parent_type)?
-        .into_iter()
-        .find(|def| def.name == field.name.name)
+    find_field_of_output_type(parent_type, field.name.name)
+}
+
+/// Returns whether a selection set has no fragments and all fields have different response names,
+/// in which case there is nothing to merge.
+fn has_only_distinct_fields(selection_set: &SelectionSet) -> bool {
+    let mut response_names = FxHashSet::default();
+    selection_set
+        .selections
+        .iter()
+        .all(|selection| match selection {
+            Selection::Field(field) => response_names.insert(response_name(field)),
+            Selection::InlineFragment(_) | Selection::FragmentSpread(_) => false,
+        })
+}
+
+fn response_name<'src>(field: &SelectionField<'src>) -> &'src str {
+    field.alias.unwrap_or(field.name).name
 }
 
 /// Position of a field selection, which is the position of its response name.

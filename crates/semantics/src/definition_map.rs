@@ -1,4 +1,4 @@
-use std::{borrow::Cow, collections::HashMap};
+use std::borrow::Cow;
 
 use graphql_type_system::Schema;
 use nitrogql_ast::{
@@ -9,15 +9,16 @@ use nitrogql_ast::{
         TypeSystemDocument,
     },
 };
+use rustc_hash::FxHashMap;
 
 use crate::ast_to_type_system;
 
 #[derive(Debug)]
 pub struct DefinitionMap<'a> {
-    pub type_system: Schema<Cow<'a, str>, Pos>,
+    pub type_system: Cow<'a, Schema<Cow<'a, str>, Pos>>,
     pub schema: Option<&'a SchemaDefinition<'a>>,
-    pub types: HashMap<&'a str, &'a TypeDefinition<'a>>,
-    pub directives: HashMap<&'a str, &'a DirectiveDefinition<'a>>,
+    pub types: FxHashMap<&'a str, &'a TypeDefinition<'a>>,
+    pub directives: FxHashMap<&'a str, &'a DirectiveDefinition<'a>>,
 }
 
 impl DefinitionMap<'_> {
@@ -46,11 +47,27 @@ pub fn generate_definition_map<'a, 'src>(
 where
     'a: 'src,
 {
+    from_document_and_schema(document, Cow::Owned(ast_to_type_system(document)))
+}
+
+/// Same as [`generate_definition_map`], but uses a schema
+/// that is already generated from the document.
+pub fn generate_definition_map_with_schema<'a>(
+    document: &'a TypeSystemDocument<'a>,
+    schema: &'a Schema<Cow<'a, str>, Pos>,
+) -> DefinitionMap<'a> {
+    from_document_and_schema(document, Cow::Borrowed(schema))
+}
+
+fn from_document_and_schema<'a>(
+    document: &'a TypeSystemDocument<'a>,
+    type_system: Cow<'a, Schema<Cow<'a, str>, Pos>>,
+) -> DefinitionMap<'a> {
     let mut result = DefinitionMap {
-        type_system: ast_to_type_system(document),
+        type_system,
         schema: None,
-        types: HashMap::new(),
-        directives: HashMap::new(),
+        types: FxHashMap::with_capacity_and_hasher(document.definitions.len(), Default::default()),
+        directives: FxHashMap::default(),
     };
     for def in document.definitions.iter() {
         match def {

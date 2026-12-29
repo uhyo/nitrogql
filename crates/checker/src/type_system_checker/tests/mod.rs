@@ -1,6 +1,8 @@
 use nitrogql_ast::TypeSystemDocument;
 use nitrogql_parser::parse_type_system_document;
-use nitrogql_semantics::resolve_schema_extensions;
+use nitrogql_semantics::{ast_to_type_system, resolve_schema_extensions};
+
+use super::{check_type_system_document, check_type_system_document_with_schema};
 
 mod directives {
     use graphql_builtins::generate_builtins;
@@ -1903,6 +1905,26 @@ mod one_of {
         ]
         ");
     }
+}
+
+#[test]
+fn check_with_existing_schema() {
+    let doc = parse_to_type_system_document(
+        "
+        type Query implements Node { a: Unknown a: Int @unknown }
+        interface Node { id: ID! }
+        union U = Query | Query | Node
+        enum E { A B A }
+        input I { a: Query a: Int }
+        ",
+    );
+    let schema = ast_to_type_system(&doc);
+    let errors = check_type_system_document_with_schema(&doc, &schema);
+    assert!(!errors.is_empty());
+    assert_eq!(
+        format!("{errors:?}"),
+        format!("{:?}", check_type_system_document(&doc))
+    );
 }
 
 fn parse_to_type_system_document(source: &str) -> TypeSystemDocument<'_> {

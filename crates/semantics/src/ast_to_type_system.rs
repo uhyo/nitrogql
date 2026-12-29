@@ -23,7 +23,14 @@ use crate::type_system_utils::{convert_type, ident_to_node};
 pub fn ast_to_type_system<'src>(
     document: &TypeSystemDocument<'src>,
 ) -> Schema<Cow<'src, str>, Pos> {
-    let mut builder = SchemaBuilder::<Cow<'src, str>, Pos>::new();
+    let mut builder = SchemaBuilder::<Cow<'src, str>, Pos>::with_capacity(
+        document.definitions.len(),
+        document
+            .definitions
+            .iter()
+            .filter(|def| matches!(def, TypeSystemDefinition::DirectiveDefinition(_)))
+            .count(),
+    );
     for def in document.definitions.iter() {
         match def {
             TypeSystemDefinition::SchemaDefinition(def) => {
@@ -63,102 +70,94 @@ fn convert_type_definition<'src>(
     builder: &mut SchemaBuilder<Cow<'src, str>, Pos>,
 ) {
     match def {
-        AstTypeDefinition::Scalar(def) => builder
-            .extend::<Vec<(_, Node<TypeDefinition<_, _>, _>)>>(vec![(
-                def.name.name.into(),
-                Node::from(
-                    TypeDefinition::Scalar(ScalarDefinition {
-                        name: ident_to_node(&def.name),
-                        description: convert_description(&def.description),
-                    }),
-                    def.position,
-                ),
-            )]),
-        AstTypeDefinition::Object(def) => builder
-            .extend::<Vec<(_, Node<TypeDefinition<_, _>, _>)>>(vec![(
-                def.name.name.into(),
-                Node::from(
-                    TypeDefinition::Object(ObjectDefinition {
-                        name: ident_to_node(&def.name),
-                        description: convert_description(&def.description),
-                        fields: def.fields.iter().map(convert_field).collect(),
-                        interfaces: def.implements.iter().map(ident_to_node).collect(),
-                    }),
-                    def.position,
-                ),
-            )]),
-        AstTypeDefinition::Interface(def) => builder
-            .extend::<Vec<(_, Node<TypeDefinition<_, _>, _>)>>(vec![(
-                def.name.name.into(),
-                Node::from(
-                    TypeDefinition::Interface(InterfaceDefinition {
-                        name: ident_to_node(&def.name),
-                        description: convert_description(&def.description),
-                        fields: def.fields.iter().map(convert_field).collect(),
-                        interfaces: def.implements.iter().map(ident_to_node).collect(),
-                    }),
-                    def.position,
-                ),
-            )]),
-        AstTypeDefinition::Union(def) => {
-            builder.extend::<Vec<(_, Node<TypeDefinition<_, _>, _>)>>(vec![(
-                def.name.name.into(),
-                Node::from(
-                    TypeDefinition::Union(UnionDefinition {
-                        name: ident_to_node(&def.name),
-                        description: convert_description(&def.description),
-                        possible_types: def.members.iter().map(ident_to_node).collect(),
-                    }),
-                    def.position,
-                ),
-            )])
-        }
-        AstTypeDefinition::Enum(def) => {
-            builder.extend::<Vec<(_, Node<TypeDefinition<_, _>, _>)>>(vec![(
-                def.name.name.into(),
-                Node::from(
-                    TypeDefinition::Enum(EnumDefinition {
-                        name: ident_to_node(&def.name),
-                        description: convert_description(&def.description),
-                        members: def
-                            .values
-                            .iter()
-                            .map(|mem| EnumMember {
-                                name: ident_to_node(&mem.name),
-                                description: convert_description(&mem.description),
-                                deprecation: convert_deprecation(&mem.directives),
-                            })
-                            .collect(),
-                    }),
-                    def.position,
-                ),
-            )])
-        }
-        AstTypeDefinition::InputObject(def) => builder
-            .extend::<Vec<(_, Node<TypeDefinition<_, _>, _>)>>(vec![(
-                def.name.name.into(),
-                Node::from(
-                    TypeDefinition::InputObject(InputObjectDefinition {
-                        name: ident_to_node(&def.name),
-                        description: convert_description(&def.description),
-                        fields: def
-                            .fields
-                            .iter()
-                            .map(|input| InputValue {
-                                name: ident_to_node(&input.name),
-                                description: convert_description(&input.description),
-                                r#type: convert_type(&input.r#type),
-                                default_value: input.default_value.as_ref().map(|value| {
-                                    Node::from(Cow::Owned(value.to_string()), *value.position())
-                                }),
-                                deprecation: convert_deprecation(&input.directives),
-                            })
-                            .collect(),
-                        one_of: convert_one_of(&def.directives),
-                    }),
-                    def.position,
-                ),
-            )]),
+        AstTypeDefinition::Scalar(def) => builder.insert_type(
+            def.name.name.into(),
+            Node::from(
+                TypeDefinition::Scalar(ScalarDefinition {
+                    name: ident_to_node(&def.name),
+                    description: convert_description(&def.description),
+                }),
+                def.position,
+            ),
+        ),
+        AstTypeDefinition::Object(def) => builder.insert_type(
+            def.name.name.into(),
+            Node::from(
+                TypeDefinition::Object(ObjectDefinition {
+                    name: ident_to_node(&def.name),
+                    description: convert_description(&def.description),
+                    fields: def.fields.iter().map(convert_field).collect(),
+                    interfaces: def.implements.iter().map(ident_to_node).collect(),
+                }),
+                def.position,
+            ),
+        ),
+        AstTypeDefinition::Interface(def) => builder.insert_type(
+            def.name.name.into(),
+            Node::from(
+                TypeDefinition::Interface(InterfaceDefinition {
+                    name: ident_to_node(&def.name),
+                    description: convert_description(&def.description),
+                    fields: def.fields.iter().map(convert_field).collect(),
+                    interfaces: def.implements.iter().map(ident_to_node).collect(),
+                }),
+                def.position,
+            ),
+        ),
+        AstTypeDefinition::Union(def) => builder.insert_type(
+            def.name.name.into(),
+            Node::from(
+                TypeDefinition::Union(UnionDefinition {
+                    name: ident_to_node(&def.name),
+                    description: convert_description(&def.description),
+                    possible_types: def.members.iter().map(ident_to_node).collect(),
+                }),
+                def.position,
+            ),
+        ),
+        AstTypeDefinition::Enum(def) => builder.insert_type(
+            def.name.name.into(),
+            Node::from(
+                TypeDefinition::Enum(EnumDefinition {
+                    name: ident_to_node(&def.name),
+                    description: convert_description(&def.description),
+                    members: def
+                        .values
+                        .iter()
+                        .map(|mem| EnumMember {
+                            name: ident_to_node(&mem.name),
+                            description: convert_description(&mem.description),
+                            deprecation: convert_deprecation(&mem.directives),
+                        })
+                        .collect(),
+                }),
+                def.position,
+            ),
+        ),
+        AstTypeDefinition::InputObject(def) => builder.insert_type(
+            def.name.name.into(),
+            Node::from(
+                TypeDefinition::InputObject(InputObjectDefinition {
+                    name: ident_to_node(&def.name),
+                    description: convert_description(&def.description),
+                    fields: def
+                        .fields
+                        .iter()
+                        .map(|input| InputValue {
+                            name: ident_to_node(&input.name),
+                            description: convert_description(&input.description),
+                            r#type: convert_type(&input.r#type),
+                            default_value: input.default_value.as_ref().map(|value| {
+                                Node::from(Cow::Owned(value.to_string()), *value.position())
+                            }),
+                            deprecation: convert_deprecation(&input.directives),
+                        })
+                        .collect(),
+                    one_of: convert_one_of(&def.directives),
+                }),
+                def.position,
+            ),
+        ),
     }
 }
 
@@ -166,7 +165,7 @@ fn convert_directive_definition<'str>(
     def: &AstDirectiveDefinition<'str>,
     builder: &mut SchemaBuilder<Cow<'str, str>, Pos>,
 ) {
-    builder.extend::<Vec<(_, Node<DirectiveDefinition<_, _>, _>)>>(vec![(
+    builder.insert_directive(
         def.name.name.into(),
         Node::from(
             DirectiveDefinition {
@@ -182,7 +181,7 @@ fn convert_directive_definition<'str>(
             },
             def.position,
         ),
-    )])
+    )
 }
 
 fn convert_description(description: &Option<StringValue>) -> Option<Node<Cow<'static, str>, Pos>> {

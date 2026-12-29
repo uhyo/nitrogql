@@ -1,6 +1,6 @@
-use std::{borrow::Borrow, collections::HashSet};
+use std::borrow::Cow;
 
-use graphql_type_system::{Field, Node, OriginalNodeRef, RootTypes, Text, TypeDefinition};
+use graphql_type_system::{Field, Node, OriginalNodeRef, RootTypes, Schema, Text, TypeDefinition};
 use nitrogql_ast::{
     base::{HasPos, Pos},
     operation::{
@@ -12,6 +12,7 @@ use nitrogql_ast::{
     },
     variable::VariablesDefinition,
 };
+use rustc_hash::FxHashSet;
 
 use self::{
     count_selection_set_fields::selection_set_has_more_than_one_fields,
@@ -24,7 +25,7 @@ use super::{
     error::{CheckError, CheckErrorMessage, TypeKind},
     types::inout_kind_of_type,
 };
-use nitrogql_semantics::direct_fields_of_output_type;
+use nitrogql_semantics::{find_field_of_output_type, is_composite_output_type};
 
 mod context;
 mod count_selection_set_fields;
@@ -129,7 +130,7 @@ pub fn check_operation_document<'src, S: Text<'src>>(
                 // Fragments from other files are checked in their own files.
                 if def.position.file == document.position.file
                     && let Some(target) = context.definitions.get_type(def.type_condition.name)
-                    && direct_fields_of_output_type(&**target).is_some()
+                    && is_composite_output_type(target)
                 {
                     field_merge_checker.check_selection_set(
                         target,
@@ -174,17 +175,14 @@ pub fn check_operation_document<'src, S: Text<'src>>(
         let Some(target) = context.definitions.get_type(def.type_condition.name) else {
             continue;
         };
-        if !matches!(
-            **target,
-            TypeDefinition::Object(_) | TypeDefinition::Interface(_) | TypeDefinition::Union(_)
-        ) {
+        if !is_composite_output_type(target) {
             // Invalid type conditions are reported by check_fragment_definition.
             continue;
         }
         let mut errors = vec![];
         check_selection_set(
             &fragment_map,
-            &[def.name.name],
+            &mut vec![def.name.name],
             None,
             target,
             &def.selection_set,
@@ -263,11 +261,11 @@ fn check_fragment_visibility(
 fn spread_fragments<'a>(
     selection_sets: impl IntoIterator<Item = &'a SelectionSet<'a>>,
     fragment_map: &FragmentMap<'a, '_>,
-) -> HashSet<&'a str> {
+) -> FxHashSet<&'a str> {
     fn visit<'a>(
         selection_set: &'a SelectionSet,
         fragment_map: &FragmentMap<'a, '_>,
-        result: &mut HashSet<&'a str>,
+        result: &mut FxHashSet<&'a str>,
     ) {
         for selection in selection_set.selections.iter() {
             match selection {
@@ -289,7 +287,7 @@ fn spread_fragments<'a>(
             }
         }
     }
-    let mut result = HashSet::new();
+    let mut result = FxHashSet::default();
     for selection_set in selection_sets {
         visit(selection_set, fragment_map, &mut result);
     }
@@ -359,10 +357,9 @@ fn check_operation<'a, 'src, S: Text<'src>>(
             );
         }
     }
-    let seen_fragments = vec![];
     check_selection_set(
         fragment_map,
-        &seen_fragments,
+        &mut vec![],
         op.variables_definition.as_ref(),
         root_type,
         &op.selection_set,
@@ -458,16 +455,15 @@ fn check_variables_definition<'src, S: Text<'src>>(
 
 fn check_selection_set<'src, S: Text<'src>>(
     fragment_map: &FragmentMap<'_, 'src>,
-    seen_fragments: &[&str],
+    seen_fragments: &mut Vec<&'src str>,
     variables: Option<&VariablesDefinition<'src>>,
     root_type: &Node<TypeDefinition<S, Pos>, Pos>,
     selection_set: &SelectionSet<'src>,
     context: &OperationCheckContext<'_, 'src, S>,
     result: &mut Vec<CheckError>,
 ) {
-    let root_type_name = root_type.name();
-    let root_fields = direct_fields_of_output_type(&**root_type);
-    let Some(root_fields) = root_fields else {
+    if !is_composite_output_type(root_type) {
+        let root_type_name = root_type.name();
         result.push(
             CheckErrorMessage::SelectionOnInvalidType {
                 kind: kind_of_type_definition(root_type),
@@ -482,7 +478,7 @@ fn check_selection_set<'src, S: Text<'src>>(
             )]),
         );
         return;
-    };
+    }
 
     for selection in selection_set.selections.iter() {
         match selection {
@@ -491,9 +487,7 @@ fn check_selection_set<'src, S: Text<'src>>(
                     fragment_map,
                     seen_fragments,
                     variables,
-                    *root_type.original_node_ref(),
-                    root_type_name,
-                    &root_fields,
+                    root_type,
                     field_selection,
                     context,
                     result,
@@ -526,33 +520,28 @@ fn check_selection_set<'src, S: Text<'src>>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn check_selection_field<'src, S: Text<'src>, F: Borrow<Field<S, Pos>>>(
+fn check_selection_field<'src, S: Text<'src>>(
     fragment_map: &FragmentMap<'_, 'src>,
-    seen_fragments: &[&str],
+    seen_fragments: &mut Vec<&'src str>,
     variables: Option<&VariablesDefinition<'src>>,
-    root_type_pos: Pos,
-    root_type_name: &str,
-    root_fields: &[F],
+    root_type: &Node<TypeDefinition<S, Pos>, Pos>,
     field_selection: &SelectionField<'src>,
     context: &OperationCheckContext<'_, 'src, S>,
     result: &mut Vec<CheckError>,
 ) {
     let selection_name = field_selection.name.name;
-    let target_field = root_fields.iter().find_map(|field| {
-        let f = <F as Borrow<Field<_, _>>>::borrow(field);
-        (f.name == selection_name).then_some(f)
-    });
-    let Some(target_field) = target_field else {
+    let Some(target_field) = find_field(context.definitions, root_type, selection_name) else {
+        let root_type_name = root_type.name();
         result.push(
             CheckErrorMessage::FieldNotFound {
                 field_name: field_selection.name.to_string(),
-                type_name: root_type_name.to_owned(),
+                type_name: root_type_name.to_string(),
             }
             .with_pos(*field_selection.name.position())
             .with_additional_info(vec![(
-                root_type_pos,
+                *root_type.original_node_ref(),
                 CheckErrorMessage::DefinitionPos {
-                    name: root_type_name.to_owned(),
+                    name: root_type_name.to_string(),
                 },
             )]),
         );
@@ -596,7 +585,7 @@ fn check_selection_field<'src, S: Text<'src>, F: Borrow<Field<S, Pos>>>(
         );
     } else {
         // No selection set
-        if direct_fields_of_output_type(target_field_type).is_some() {
+        if is_composite_output_type(target_field_type) {
             result.push(
                 CheckErrorMessage::MustSpecifySelectionSet {
                     name: field_selection.name.to_string(),
@@ -607,9 +596,21 @@ fn check_selection_field<'src, S: Text<'src>, F: Borrow<Field<S, Pos>>>(
     }
 }
 
+/// Finds a field of a type in the schema, including `__typename`.
+fn find_field<'a, 'src, S: Text<'src>>(
+    definitions: &'a Schema<S, Pos>,
+    ty: &'a TypeDefinition<S, Pos>,
+    field_name: &str,
+) -> Option<Cow<'a, Field<S, Pos>>> {
+    definitions
+        .find_field(ty.name(), field_name)
+        .map(Cow::Borrowed)
+        .or_else(|| find_field_of_output_type(ty, field_name))
+}
+
 fn check_fragment_spread<'src, S: Text<'src>>(
     fragment_map: &FragmentMap<'_, 'src>,
-    seen_fragments: &[&str],
+    seen_fragments: &mut Vec<&'src str>,
     variables: Option<&VariablesDefinition<'src>>,
     root_type: &Node<TypeDefinition<S, Pos>, Pos>,
     fragment_spread: &FragmentSpread<'src>,
@@ -625,12 +626,6 @@ fn check_fragment_spread<'src, S: Text<'src>>(
         );
         return;
     }
-    let seen_fragments: Vec<&str> = seen_fragments
-        .iter()
-        .copied()
-        .chain(vec![fragment_spread.fragment_name.name])
-        .collect();
-    let seen_fragments = &seen_fragments;
     let Some(target) = fragment_map.get(fragment_spread.fragment_name.name) else {
         if context.is_imported_fragment(fragment_spread.fragment_name.name) {
             // Definition is in another document, which is checked on its own.
@@ -648,6 +643,7 @@ fn check_fragment_spread<'src, S: Text<'src>>(
         // This should be checked elsewhere
         return;
     };
+    seen_fragments.push(fragment_spread.fragment_name.name);
     check_fragment_spread_core(
         fragment_map,
         seen_fragments,
@@ -659,11 +655,12 @@ fn check_fragment_spread<'src, S: Text<'src>>(
         context,
         result,
     );
+    seen_fragments.pop();
 }
 
 fn check_inline_fragment<'src, S: Text<'src>>(
     fragment_map: &FragmentMap<'_, 'src>,
-    seen_fragments: &[&str],
+    seen_fragments: &mut Vec<&'src str>,
     variables: Option<&VariablesDefinition<'src>>,
     root_type: &Node<TypeDefinition<S, Pos>, Pos>,
     inline_fragment: &InlineFragment<'src>,
@@ -710,7 +707,7 @@ fn check_inline_fragment<'src, S: Text<'src>>(
 #[allow(clippy::too_many_arguments)]
 fn check_fragment_spread_core<'src, S: Text<'src>>(
     fragment_map: &FragmentMap<'_, 'src>,
-    seen_fragments: &[&str],
+    seen_fragments: &mut Vec<&'src str>,
     variables: Option<&VariablesDefinition<'src>>,
     root_type: &Node<TypeDefinition<S, Pos>, Pos>,
     spread_pos: Pos,
