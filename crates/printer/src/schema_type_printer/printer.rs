@@ -1,6 +1,10 @@
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
-use nitrogql_ast::type_system::{TypeDefinition, TypeSystemDefinition, TypeSystemDocument};
+use graphql_type_system::Schema;
+use nitrogql_ast::{
+    base::Pos,
+    type_system::{TypeDefinition, TypeSystemDefinition, TypeSystemDocument},
+};
 use nitrogql_config_file::{Config, ScalarTypeConfig, TypeTarget};
 use nitrogql_semantics::ast_to_type_system;
 use sourcemap_writer::SourceMapWriter;
@@ -70,13 +74,22 @@ where
     }
 
     pub fn print_document(&mut self, document: &TypeSystemDocument) -> SchemaTypePrinterResult<()> {
-        let schema = ast_to_type_system(document);
+        self.print_document_with_schema(document, &ast_to_type_system(document))
+    }
+
+    /// Same as [`print_document`](Self::print_document), but reuses an existing schema.
+    /// `document` and `schema` must have the same types in the same order.
+    pub fn print_document_with_schema<'src>(
+        &mut self,
+        document: &'src TypeSystemDocument<'src>,
+        schema: &'src Schema<Cow<'src, str>, Pos>,
+    ) -> SchemaTypePrinterResult<()> {
         self.print_prelude(document);
 
         let mut context = SchemaTypePrinterContext::new(
             &self.options,
             document,
-            &schema,
+            schema,
             TypeTarget::OperationInput,
         );
 

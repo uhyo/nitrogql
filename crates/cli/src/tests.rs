@@ -118,6 +118,58 @@ fn syntax_errors_json_without_check() {
 }
 
 #[test]
+fn schema_and_glob_errors() {
+    let root = setup(
+        "schema-and-glob-errors",
+        &[
+            (
+                "graphql.config.yaml",
+                "
+schema: ./schema/*.graphql
+documents: ./app/{
+",
+            ),
+            ("schema/schema.graphql", BROKEN_SCHEMA),
+        ],
+    );
+    let (code, output) = run(&root, &["check"], OutputFormat::Json);
+    assert_eq!(code, 1);
+    assert_snapshot!(output);
+}
+
+/// The first operation file is numbered after all schema files.
+#[test]
+fn source_map_of_operation() {
+    let root = setup(
+        "source-map-of-operation",
+        &[
+            (
+                "graphql.config.yaml",
+                "
+schema: ./schema/*.graphql
+documents: ./app/**/*.graphql
+extensions:
+  nitrogql:
+    generate:
+      schemaOutput: ./schema.d.ts
+",
+            ),
+            ("schema/a.graphql", SCHEMA),
+            (
+                "schema/b.graphql",
+                "extend type Query {\n  you: String\n}\n",
+            ),
+            ("app/me.graphql", "query Me {\n  me\n}\n"),
+            ("app/you.graphql", "query You {\n  you\n}\n"),
+        ],
+    );
+    let (code, _) = run(&root, &["check", "generate"], OutputFormat::Json);
+    assert_eq!(code, 0);
+    let source_map = fs::read_to_string(root.join("app/you.d.graphql.ts.map")).unwrap();
+    assert_snapshot!(source_map);
+}
+
+#[test]
 fn import_errors_do_not_hide_other_errors() {
     let root = setup(
         "import-errors-do-not-hide-other-errors",

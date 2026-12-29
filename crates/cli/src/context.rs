@@ -1,16 +1,17 @@
 use std::{path::PathBuf, str::FromStr};
 
-use nitrogql_ast::{
-    operation::OperationDocument,
-    type_system::{TypeSystemDocument, TypeSystemOrExtensionDocument},
-};
+use nitrogql_ast::{operation::OperationDocument, type_system::TypeSystemOrExtensionDocument};
 use nitrogql_config_file::Config;
 use nitrogql_operation_set::OperationSet;
 use nitrogql_plugin::Plugin;
 use nitrogql_semantics::OperationExtension;
 use thiserror::Error;
 
-use crate::{file_store::FileStore, output::CliOutput, schema_loader::LoadedSchema};
+use crate::{
+    file_store::FileStore,
+    output::CliOutput,
+    schema_loader::{LoadedSchema, ResolvedSchema},
+};
 
 pub enum CliContext<'src> {
     SchemaUnresolved {
@@ -22,7 +23,7 @@ pub enum CliContext<'src> {
     },
     SchemaResolved {
         config: CliConfig,
-        schema: LoadedSchema<'src, TypeSystemDocument<'src>>,
+        schema: ResolvedSchema<'src>,
         operations: Vec<ResolvedOperation<'src>>,
         file_store: &'src FileStore<'src>,
         output: &'src mut CliOutput,

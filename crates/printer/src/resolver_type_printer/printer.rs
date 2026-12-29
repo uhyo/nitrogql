@@ -43,11 +43,21 @@ where
         document: &TypeSystemDocument,
         plugins: &[impl ResolverTypePrinterPlugin],
     ) -> ResolverTypePrinterResult<()> {
-        let schema = ast_to_type_system(document);
+        self.print_document_with_schema(document, &ast_to_type_system(document), plugins)
+    }
+
+    /// Same as [`print_document`](Self::print_document), but reuses an existing schema.
+    /// `document` and `schema` must have the same types in the same order.
+    pub fn print_document_with_schema<'src>(
+        &mut self,
+        document: &'src TypeSystemDocument<'src>,
+        schema: &'src Schema<Cow<'src, str>, Pos>,
+        plugins: &[impl ResolverTypePrinterPlugin],
+    ) -> ResolverTypePrinterResult<()> {
         let context = ResolverTypePrinterContext {
             options: &self.options,
             document,
-            schema: &schema,
+            schema,
         };
 
         writeln!(

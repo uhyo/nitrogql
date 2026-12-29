@@ -1,0 +1,5 @@
+---
+source: crates/cli/src/tests.rs
+expression: source_map
+---
+{"version":3,"file":"you.d.graphql.ts","sourceRoot":"","sources":["..\/schema\/a.graphql","..\/schema\/b.graphql",".\/you.graphql"],"names":["You"],"mappings":";;;KEAMA,SAAG,AAAC;;;;KAAJA,YAAG;;cAAHA,QAAG,AAAC"}

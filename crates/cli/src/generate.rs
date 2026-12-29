@@ -5,10 +5,9 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use graphql_type_system::Schema;
 use log::{debug, info};
-use nitrogql_ast::{TypeSystemDocument, base::Pos};
-use nitrogql_semantics::{ast_to_type_system, type_system_to_ast};
+use nitrogql_ast::TypeSystemDocument;
+use nitrogql_semantics::type_system_to_ast;
 
 use crate::builtins::remove_builtins;
 use crate::context::{CliConfig, ResolvedOperation};
@@ -16,7 +15,7 @@ use crate::error::CliError;
 use crate::file_store::FileStore;
 use crate::output::{CliOutput, OutputFileKind};
 use crate::parallel::parallel_map_slow;
-use crate::schema_loader::LoadedSchema;
+use crate::schema_loader::{LoadedSchema, ResolvedSchema};
 use crate::stdio::print_error_line;
 use nitrogql_config_file::GenerateMode;
 use nitrogql_error::Result;
@@ -77,7 +76,7 @@ enum Job<'a, 'src> {
 /// Generates contents of all files, in the order they should be written.
 fn generate_files<'src>(
     config: &CliConfig,
-    schema: &LoadedSchema<'src, TypeSystemDocument<'src>>,
+    schema: &ResolvedSchema<'src>,
     operations: &[ResolvedOperation<'src>],
     file_store: &FileStore,
 ) -> Result<Vec<GeneratedFile>> {
@@ -104,7 +103,6 @@ fn generate_files<'src>(
     let generator = Generator {
         config,
         schema,
-        type_system: schema.map_into(|doc| Cow::Owned(ast_to_type_system(doc)), Cow::Borrowed),
         schema_output: schema_output.as_deref(),
         source_files: SourceFiles::new(file_store),
     };
@@ -134,9 +132,7 @@ fn generate_files<'src>(
 
 struct Generator<'a, 'src> {
     config: &'a CliConfig,
-    schema: &'a LoadedSchema<'src, TypeSystemDocument<'src>>,
-    /// Same as `schema`, in the form needed for operations.
-    type_system: Cow<'a, Schema<Cow<'src, str>, Pos>>,
+    schema: &'a ResolvedSchema<'src>,
     schema_output: Option<&'a Path>,
     source_files: SourceFiles<'a>,
 }
@@ -147,7 +143,8 @@ impl Generator<'_, '_> {
         let sources = self.source_files.schema();
         let mut writer = sources.writer();
         let options = SchemaTypePrinterOptions::from_config(&self.config.config);
-        SchemaTypePrinter::new(options, &mut writer).print_document(&self.schema_document())?;
+        SchemaTypePrinter::new(options, &mut writer)
+            .print_document_with_schema(&self.schema_document(), self.schema.type_system())?;
         with_source_map(
             OutputFileKind::SchemaTypeDefinition,
             output_path,
@@ -188,8 +185,11 @@ impl Generator<'_, '_> {
         let mut writer = sources.writer();
         let mut options = ResolverTypePrinterOptions::from_config(&self.config.config);
         options.schema_source = self.schema_module_specifier(output_path);
-        ResolverTypePrinter::new(options, &mut writer)
-            .print_document(&self.schema_document(), &self.config.plugins)?;
+        ResolverTypePrinter::new(options, &mut writer).print_document_with_schema(
+            &self.schema_document(),
+            self.schema.type_system(),
+            &self.config.plugins,
+        )?;
         with_source_map(
             OutputFileKind::ResolversTypeDefinition,
             output_path,
@@ -212,7 +212,7 @@ impl Generator<'_, '_> {
         let mut writer = sources.writer();
         let mut options = OperationTypePrinterOptions::from_config(&self.config.config);
         options.schema_source = self.schema_module_specifier(&output_path);
-        print_types_for_operation_document(options, &self.type_system, doc, &mut writer)?;
+        print_types_for_operation_document(options, self.schema.type_system(), doc, &mut writer)?;
         with_source_map(
             OutputFileKind::OperationTypeDefinition,
             &output_path,
@@ -222,9 +222,10 @@ impl Generator<'_, '_> {
     }
 
     fn schema_document(&self) -> Cow<'_, TypeSystemDocument<'_>> {
-        self.schema.map_into(Cow::Borrowed, |schema| {
-            Cow::Owned(type_system_to_ast(schema))
-        })
+        match self.schema {
+            LoadedSchema::GraphQL(resolved) => Cow::Borrowed(&resolved.document),
+            LoadedSchema::Introspection(schema) => Cow::Owned(type_system_to_ast(schema)),
+        }
     }
 
     /// Returns the module specifier to import schema types from given file.
