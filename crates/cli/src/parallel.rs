@@ -51,9 +51,44 @@ pub fn parallel_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -
     results.into_iter().map(|(_, result)| result).collect()
 }
 
+/// Runs `f` on this thread while running `other` on another thread if possible.
+/// Otherwise, `other` is run after `f`.
+pub fn run_with<A, B: Send>(f: impl FnOnce() -> A, other: impl Fn() -> B + Sync) -> (A, B) {
+    // This is an error on platforms without threads.
+    if thread::available_parallelism().map_or(1, |n| n.get()) == 1 {
+        return (f(), other());
+    }
+    thread::scope(|scope| {
+        let thread = thread::Builder::new()
+            .stack_size(STACK_SIZE)
+            .spawn_scoped(scope, &other);
+        let result = f();
+        let other_result = match thread {
+            Ok(thread) => thread.join().unwrap_or_else(|panic| resume_unwind(panic)),
+            Err(_) => other(),
+        };
+        (result, other_result)
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parallel_map;
+    use std::thread;
+
+    use super::{parallel_map, run_with};
+
+    #[test]
+    fn runs_first_function_on_this_thread() {
+        let (id, other) = run_with(|| thread::current().id(), || "other");
+        assert_eq!(id, thread::current().id());
+        assert_eq!(other, "other");
+    }
+
+    #[test]
+    #[should_panic(expected = "worker panic")]
+    fn propagates_worker_panic() {
+        run_with(|| (), || panic!("worker panic"));
+    }
 
     #[test]
     fn keeps_order() {

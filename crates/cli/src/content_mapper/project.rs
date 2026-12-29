@@ -1,18 +1,14 @@
 use std::{
-    borrow::Cow,
     cell::OnceCell,
     collections::{BTreeMap, HashMap},
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
 };
 
-use graphql_type_system::Schema;
 use log::{debug, info};
-use nitrogql_ast::{TypeSystemDocument, base::Pos};
 use nitrogql_config_file::{Config, ConfigFileError, NodeSession, load_config};
 use nitrogql_error::PositionedError;
 use nitrogql_plugin::Plugin;
-use nitrogql_semantics::ast_to_type_system;
 use nitrogql_utils::normalize_path;
 use self_cell::self_cell;
 use sourcemap_writer::RecordedSpan;
@@ -25,7 +21,7 @@ use crate::{
     error::CliError,
     file_store::{FileKind, FileStore},
     load_plugins, parse_schema_files, read_schema_files,
-    schema_loader::{LoadedSchema, SchemaFileKind, schema_kind_by_path},
+    schema_loader::{LoadedSchema, ResolvedSchema, SchemaFileKind, schema_kind_by_path},
 };
 
 use super::protocol::SpanMapping;
@@ -131,8 +127,7 @@ enum ProjectState<'src> {
 }
 
 pub struct LoadedProjectSchema<'src> {
-    pub schema: LoadedSchema<'src, TypeSystemDocument<'src>>,
-    pub type_system: Schema<Cow<'src, str>, Pos>,
+    pub schema: ResolvedSchema<'src>,
     /// The first GraphQL schema file, along with its index in the file store.
     /// It provides schema types unless the config specifies other means.
     pub schema_module_file: Option<(PathBuf, usize)>,
@@ -370,21 +365,15 @@ fn parse_schema<'src>(
     let schema = parse_schema_files(schema_sources, file_store, plugins)
         .map_err(CommandError::into_errors)?;
     let schema = resolve_schema(schema, plugins)?;
-    let (type_system, schema_module_file) = match schema {
-        LoadedSchema::GraphQL(ref doc) => {
-            let schema_module_file = file_store
-                .iter_kind(FileKind::Schema)
-                .find(|(_, (path, _, _))| {
-                    matches!(schema_kind_by_path(path), SchemaFileKind::GraphQL)
-                })
-                .map(|(idx, (path, _, _))| (normalize_path(path), idx));
-            (ast_to_type_system(doc), schema_module_file)
-        }
-        LoadedSchema::Introspection(ref schema) => (schema.clone(), None),
+    let schema_module_file = match schema {
+        LoadedSchema::GraphQL(_) => file_store
+            .iter_kind(FileKind::Schema)
+            .find(|(_, (path, _, _))| matches!(schema_kind_by_path(path), SchemaFileKind::GraphQL))
+            .map(|(idx, (path, _, _))| (normalize_path(path), idx)),
+        LoadedSchema::Introspection(_) => None,
     };
     Ok(LoadedProjectSchema {
         schema,
-        type_system,
         schema_module_file,
         schema_module: OnceCell::new(),
     })

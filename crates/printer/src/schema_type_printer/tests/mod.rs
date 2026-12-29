@@ -437,6 +437,45 @@ fn input_nullable_nested_lists_and_deprecated() {
     );
 }
 
+#[test]
+fn print_document_with_schema_matches_introspection() {
+    use nitrogql_semantics::{ast_to_type_system, type_system_to_ast};
+
+    let doc = parse_type_system_document(
+        r#"
+        scalar ID
+        scalar String
+        interface Node { id: ID! }
+        type User implements Node { id: ID! name: String! }
+        type Post implements Node { id: ID! title: String! }
+        type Query { node: Node }
+        "#,
+        0,
+    )
+    .unwrap();
+    let doc = resolve_schema_extensions(doc).unwrap();
+    let schema = ast_to_type_system(&doc);
+    let round_tripped = type_system_to_ast(&schema);
+
+    let mut via_print_document = String::new();
+    SchemaTypePrinter::new(
+        SchemaTypePrinterOptions::default(),
+        &mut JustWriter::new(&mut via_print_document),
+    )
+    .print_document(&round_tripped)
+    .unwrap();
+
+    let mut via_with_schema = String::new();
+    SchemaTypePrinter::new(
+        SchemaTypePrinterOptions::default(),
+        &mut JustWriter::new(&mut via_with_schema),
+    )
+    .print_document_with_schema(&round_tripped, &schema)
+    .unwrap();
+
+    assert_eq!(via_with_schema, via_print_document);
+}
+
 fn print_document(
     document: &TypeSystemDocument,
     options: SchemaTypePrinterOptions,

@@ -1,10 +1,9 @@
-use std::borrow::Cow;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use log::{debug, info};
-use nitrogql_semantics::{ast_to_type_system, type_system_to_ast};
+use nitrogql_semantics::type_system_to_ast;
 
 use crate::builtins::remove_builtins;
 use crate::error::CliError;
@@ -84,12 +83,15 @@ pub fn run_generate(mut context: CliContext) -> Result<CliContext> {
                 let mut printer = SchemaTypePrinter::new(options, &mut writer);
 
                 match schema {
-                    LoadedSchema::GraphQL(ref schema) => {
-                        printer.print_document(schema)?;
+                    LoadedSchema::GraphQL(ref resolved) => {
+                        printer.print_document_with_schema(
+                            &resolved.document,
+                            &resolved.type_system,
+                        )?;
                     }
                     LoadedSchema::Introspection(ref schema) => {
                         let ast = type_system_to_ast(schema);
-                        printer.print_document(&ast)?;
+                        printer.print_document_with_schema(&ast, schema)?;
                     }
                 }
 
@@ -117,10 +119,10 @@ pub fn run_generate(mut context: CliContext) -> Result<CliContext> {
                 let mut writer = JsStringWriter::new(&mut buffer);
 
                 match schema {
-                    LoadedSchema::GraphQL(ref schema) => {
+                    LoadedSchema::GraphQL(ref resolved) => {
                         // apply plugins
                         let schema = config.plugins.iter().fold(
-                            remove_builtins(schema),
+                            remove_builtins(&resolved.document),
                             |schema, plugin| match plugin
                                 .transform_document_for_runtime_server(&schema)
                             {
@@ -195,12 +197,16 @@ pub fn run_generate(mut context: CliContext) -> Result<CliContext> {
                 let mut printer = ResolverTypePrinter::new(options, &mut writer);
 
                 match schema {
-                    LoadedSchema::GraphQL(ref schema) => {
-                        printer.print_document(schema, &config.plugins)?;
+                    LoadedSchema::GraphQL(ref resolved) => {
+                        printer.print_document_with_schema(
+                            &resolved.document,
+                            &resolved.type_system,
+                            &config.plugins,
+                        )?;
                     }
                     LoadedSchema::Introspection(ref schema) => {
                         let ast = type_system_to_ast(schema);
-                        printer.print_document(&ast, &config.plugins)?;
+                        printer.print_document_with_schema(&ast, schema, &config.plugins)?;
                     }
                 }
 
@@ -213,9 +219,6 @@ pub fn run_generate(mut context: CliContext) -> Result<CliContext> {
                     buffers,
                 )?;
             }
-
-            let mapped_schema =
-                schema.map_into(|doc| Cow::Owned(ast_to_type_system(doc)), Cow::Borrowed);
 
             for (path, doc, _, file_index) in operations.iter() {
                 debug!("Processing {}", path.to_string_lossy());
@@ -255,7 +258,7 @@ pub fn run_generate(mut context: CliContext) -> Result<CliContext> {
 
                 print_types_for_operation_document(
                     printer_options,
-                    &mapped_schema,
+                    schema.type_system(),
                     doc,
                     &mut writer,
                 )?;

@@ -1,7 +1,7 @@
 use std::{borrow::Cow, collections::HashMap, io, path::Path};
 
 use graphql_type_system::Schema;
-use nitrogql_ast::base::Pos;
+use nitrogql_ast::{TypeSystemDocument, base::Pos};
 use nitrogql_config_file::run_node;
 use serde::Deserialize;
 use serde_yaml::Value;
@@ -49,15 +49,20 @@ pub enum LoadedSchema<'src, Gql> {
     Introspection(Schema<Cow<'src, str>, Pos>),
 }
 
-impl<'src, Gql> LoadedSchema<'src, Gql> {
-    pub fn map_into<'a, F, G, R>(&'a self, graphql: F, introspection: G) -> R
-    where
-        F: FnOnce(&'a Gql) -> R,
-        G: FnOnce(&'a Schema<Cow<'src, str>, Pos>) -> R,
-    {
+/// Document whose extensions are resolved, along with the type system converted from it.
+pub struct ResolvedDocument<'src> {
+    pub document: TypeSystemDocument<'src>,
+    pub type_system: Schema<Cow<'src, str>, Pos>,
+}
+
+/// Schema that is resolved and checked.
+pub type ResolvedSchema<'src> = LoadedSchema<'src, ResolvedDocument<'src>>;
+
+impl<'src> ResolvedSchema<'src> {
+    pub fn type_system(&self) -> &Schema<Cow<'src, str>, Pos> {
         match self {
-            LoadedSchema::GraphQL(gql) => graphql(gql),
-            LoadedSchema::Introspection(schema) => introspection(schema),
+            LoadedSchema::GraphQL(resolved) => &resolved.type_system,
+            LoadedSchema::Introspection(schema) => schema,
         }
     }
 }

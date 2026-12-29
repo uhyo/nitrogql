@@ -30,7 +30,7 @@ use crate::{
     file_store::FileKind,
     load_plugins::load_plugins,
     output::InputFileKind,
-    parallel::parallel_map,
+    parallel::{parallel_map, run_with},
     schema_loader::{LoadSchemaJsResult, SchemaFileKind, load_schema_js, schema_kind_by_path},
 };
 use nitrogql_config_file::{NodeSession, load_config};
@@ -207,9 +207,23 @@ fn run_cli_impl(
         return Err(CliError::NoSchemaSpecified.into());
     }
 
-    let schema_result = load_schema(&root_dir, &config.schema, file_store, &mut plugins);
+    // Read schema files first so JavaScript schemas finish running before operation
+    // files are searched (in case they write files), and then parse the schema while
+    // searching and reading operation files.
+    let schema_sources = read_schema_files(&root_dir, &config.schema, &mut plugins);
+    let (schema_result, operation_files) = match schema_sources {
+        Ok(sources) if !config.operations.is_empty() => run_with(
+            || parse_schema_files(sources, file_store, &plugins),
+            || load_glob_files(&root_dir, &config.operations),
+        ),
+        Ok(sources) => (
+            parse_schema_files(sources, file_store, &plugins),
+            Ok(vec![]),
+        ),
+        Err(err) => (Err(err), load_glob_files(&root_dir, &config.operations)),
+    };
 
-    let operation_files = match load_glob_files(&root_dir, &config.operations) {
+    let operation_files = match operation_files {
         Ok(files) => files,
         Err(err) => {
             return Err(CommandError::merge(
@@ -356,18 +370,6 @@ fn load_glob_files<'a, S: AsRef<str> + 'a>(
         .zip(contents)
         .map(|(path, content)| Ok((path, content?)))
         .collect()
-}
-
-/// Loads schema files matched by given globs.
-/// Returned schema is merged and extended with builtins and plugins.
-pub(crate) fn load_schema<'src>(
-    root_dir: &Path,
-    schema_globs: &[String],
-    file_store: &mut FileStore<'src>,
-    plugins: &mut [Plugin],
-) -> Result<LoadedSchema<'src, TypeSystemOrExtensionDocument<'src>>, CommandError> {
-    let sources = read_schema_files(root_dir, schema_globs, plugins)?;
-    parse_schema_files(sources, file_store, plugins)
 }
 
 /// Content of a schema file, which is not parsed yet.
