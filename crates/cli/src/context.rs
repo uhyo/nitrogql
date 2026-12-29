@@ -23,16 +23,19 @@ pub enum CliContext<'src> {
     SchemaResolved {
         config: CliConfig,
         schema: LoadedSchema<'src, TypeSystemDocument<'src>>,
-        operations: Vec<(
-            PathBuf,
-            OperationDocument<'src>,
-            OperationExtension<'src>,
-            usize,
-        )>,
+        operations: Vec<ResolvedOperation<'src>>,
         file_store: &'src FileStore<'src>,
         output: &'src mut CliOutput,
     },
 }
+
+/// Path, document with imported fragments, extension and index of an operation file.
+pub type ResolvedOperation<'src> = (
+    PathBuf,
+    OperationDocument<'src>,
+    OperationExtension<'src>,
+    usize,
+);
 
 #[derive(Debug)]
 pub struct CliConfig {
