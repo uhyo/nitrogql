@@ -93,7 +93,7 @@ fn transform_schema_file<'a>(
     if schema_module_file(project, schema).map(|(_, idx)| *idx) != Some(file_index) {
         return result;
     }
-    let LoadedSchema::GraphQL(ref document) = schema.schema else {
+    let LoadedSchema::GraphQL(ref resolved) = schema.schema else {
         return result;
     };
 
@@ -104,7 +104,7 @@ fn transform_schema_file<'a>(
         options.emit_schema_runtime = false;
         let mut writer = SpanWriter::new();
         let mut printer = SchemaTypePrinter::new(options, &mut writer);
-        printer.print_document(document)?;
+        printer.print_document_with_schema(&resolved.document, &resolved.type_system)?;
         let (text, spans) = writer.into_parts();
         Ok(SchemaModule {
             text,
@@ -215,7 +215,8 @@ fn transform_operation_file(
     let is_imported = |name: &str| is_imported_fragment(&imports, name);
     let check_errors = check_operation_document(
         document,
-        &OperationCheckContext::new(&schema.type_system).with_imported_fragments(&is_imported),
+        &OperationCheckContext::new(schema.schema.type_system())
+            .with_imported_fragments(&is_imported),
     )
     .into_iter()
     .map(PositionedError::from)
@@ -234,9 +235,10 @@ fn transform_operation_file(
     options.schema_source = schema_source;
 
     let mut writer = SpanWriter::new();
-    let types = PerDefinitionTypeSource::new(&options, &schema.type_system, document, |pos| {
-        fallback.contains(pos)
-    });
+    let types =
+        PerDefinitionTypeSource::new(&options, schema.schema.type_system(), document, |pos| {
+            fallback.contains(pos)
+        });
     let Ok(types) = print_types_with_source(&options, types, document, &mut writer);
     let printer_errors = types.into_errors();
     // Printer errors mean that the checker has missed an error.

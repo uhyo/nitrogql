@@ -3,10 +3,10 @@ use std::{borrow::Cow, collections::HashSet};
 use graphql_type_system::Schema;
 use log::{debug, info};
 
-use nitrogql_ast::{TypeSystemDocument, TypeSystemOrExtensionDocument, base::Pos};
+use nitrogql_ast::{TypeSystemOrExtensionDocument, base::Pos};
 use nitrogql_checker::{
     CheckError, CheckErrorMessage, OperationCheckContext, check_operation_document,
-    check_type_system_document,
+    check_type_system_document_with_schema,
 };
 use nitrogql_error::{PositionedError, Result};
 use nitrogql_operation_set::{OperationFile, OperationSet};
@@ -14,8 +14,11 @@ use nitrogql_plugin::Plugin;
 use nitrogql_semantics::{ast_to_type_system, resolve_schema_extensions};
 
 use crate::{
-    context::ResolvedOperation, output::InputFileKind, parallel::parallel_map,
-    schema_loader::LoadedSchema, stdio::print_error_line,
+    context::ResolvedOperation,
+    output::InputFileKind,
+    parallel::parallel_map,
+    schema_loader::{LoadedSchema, ResolvedDocument, ResolvedSchema},
+    stdio::print_error_line,
 };
 
 use super::{CliContext, error::CliError};
@@ -69,7 +72,7 @@ struct CheckImplInput<'src, 'a> {
 
 enum CheckImplOutput<'src> {
     Ok {
-        schema: Box<LoadedSchema<'src, TypeSystemDocument<'src>>>,
+        schema: Box<ResolvedSchema<'src>>,
         operations: Vec<ResolvedOperation<'src>>,
     },
     Err {
@@ -84,7 +87,7 @@ fn check_impl<'src>(input: CheckImplInput<'src, '_>) -> CheckImplOutput<'src> {
         plugins,
     } = input;
 
-    let loaded_schema = match resolve_schema(schema, plugins) {
+    let schema = match resolve_schema(schema, plugins) {
         Ok(schema) => schema,
         Err(errors) => {
             return CheckImplOutput::Err {
@@ -95,11 +98,13 @@ fn check_impl<'src>(input: CheckImplInput<'src, '_>) -> CheckImplOutput<'src> {
             };
         }
     };
-    let schema = loaded_schema.map_into(|doc| Cow::Owned(ast_to_type_system(doc)), Cow::Borrowed);
+    let type_system = schema.type_system();
 
     let mut errors = operations.take_errors();
     let files: Vec<_> = operations.files().collect();
-    let results = parallel_map(&files, |file| check_operation(file, &operations, &schema));
+    let results = parallel_map(&files, |file| {
+        check_operation(file, &operations, type_system)
+    });
     let mut resolved_operations = vec![];
     let mut check_errors = vec![];
     for result in results {
@@ -127,7 +132,7 @@ fn check_impl<'src>(input: CheckImplInput<'src, '_>) -> CheckImplOutput<'src> {
         }
     } else {
         CheckImplOutput::Ok {
-            schema: Box::new(loaded_schema),
+            schema: Box::new(schema),
             operations: resolved_operations,
         }
     }
@@ -169,18 +174,19 @@ fn check_operation<'src>(
 pub(crate) fn resolve_schema<'src>(
     schema: LoadedSchema<'src, TypeSystemOrExtensionDocument<'src>>,
     plugins: &[Plugin],
-) -> std::result::Result<LoadedSchema<'src, TypeSystemDocument<'src>>, Vec<PositionedError>> {
+) -> std::result::Result<ResolvedSchema<'src>, Vec<PositionedError>> {
     match schema {
         LoadedSchema::GraphQL(document) => {
-            let resolved = resolve_schema_extensions(document).map_err(|err| vec![err.into()])?;
-            let mut errors = check_type_system_document(&resolved);
+            let document = resolve_schema_extensions(document).map_err(|err| vec![err.into()])?;
+            let type_system = ast_to_type_system(&document);
+            let mut errors = check_type_system_document_with_schema(&document, &type_system);
             // If basic schema check fails, we don't need to check with plugins.
             if errors.is_empty() {
                 // check schema with plugins
                 for plugin in plugins {
                     errors.extend(
                         plugin
-                            .check_schema(&resolved)
+                            .check_schema(&document)
                             .errors
                             .into_iter()
                             .map(|error| CheckError {
@@ -203,7 +209,10 @@ pub(crate) fn resolve_schema<'src>(
             if !errors.is_empty() {
                 return Err(errors.into_iter().map(|err| err.into()).collect());
             }
-            Ok(LoadedSchema::GraphQL(resolved))
+            Ok(LoadedSchema::GraphQL(ResolvedDocument {
+                document,
+                type_system,
+            }))
         }
         LoadedSchema::Introspection(schema) => Ok(LoadedSchema::Introspection(schema)),
     }
