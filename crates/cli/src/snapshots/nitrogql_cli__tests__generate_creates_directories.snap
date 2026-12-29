@@ -1,0 +1,5 @@
+---
+source: crates/cli/src/tests.rs
+expression: output
+---
+{"check":{"errors":[]},"generate":{"files":[{"fileType":"schemaTypeDefinition","path":"<root>\/.\/generated\/types\/schema.d.ts"},{"fileType":"schemaTypeDefinitionSourceMap","path":"<root>\/.\/generated\/types\/schema.d.ts.map"},{"fileType":"graphqlSource","path":"<root>\/.\/generated\/server\/schema.ts"},{"fileType":"resolversTypeDefinition","path":"<root>\/.\/generated\/types\/resolvers.d.ts"},{"fileType":"resolversTypeDefinitionSourceMap","path":"<root>\/.\/generated\/types\/resolvers.d.ts.map"},{"fileType":"operationTypeDefinition","path":"<root>\/.\/app\/a.d.graphql.ts"},{"fileType":"operationTypeDefinitionSourceMap","path":"<root>\/.\/app\/a.d.graphql.ts.map"},{"fileType":"operationTypeDefinition","path":"<root>\/.\/app\/b.d.graphql.ts"},{"fileType":"operationTypeDefinitionSourceMap","path":"<root>\/.\/app\/b.d.graphql.ts.map"}]}}

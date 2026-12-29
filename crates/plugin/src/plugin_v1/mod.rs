@@ -5,7 +5,7 @@ use nitrogql_printer::{ResolverTypePrinterOptions, ts_types::TSType};
 
 /// Interface of a naked plugin.
 #[allow(unused_variables)]
-pub trait PluginV1Beta: std::fmt::Debug {
+pub trait PluginV1Beta: std::fmt::Debug + Sync {
     /// Name of the plugin.
     fn name(&self) -> &str;
     /// Load schema extensions.
