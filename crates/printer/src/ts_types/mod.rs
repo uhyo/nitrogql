@@ -182,10 +182,16 @@ impl TSType {
                 writer.write("\"");
             }
             TSType::NamespaceMember(ns, key) => {
-                write!(writer, "{ns}.{key}");
+                writer.write(ns);
+                writer.write(".");
+                writer.write(key);
             }
             TSType::NamespaceMember3(ns, key1, key2) => {
-                write!(writer, "{ns}.{key1}.{key2}");
+                writer.write(ns);
+                writer.write(".");
+                writer.write(key1);
+                writer.write(".");
+                writer.write(key2);
             }
             TSType::Object(properties) => {
                 if properties.is_empty() {
@@ -202,13 +208,7 @@ impl TSType {
                     if field.readonly {
                         writer.write("readonly ");
                     }
-                    if is_raw_ident(&field.key.name) {
-                        writer.write_for(&field.key.name, &field.key);
-                    } else {
-                        writer.write("\"");
-                        writer.write(&field.key.name);
-                        writer.write("\"");
-                    }
+                    print_object_key(&field.key.name, &field.key, writer);
                     if field.optional {
                         writer.write("?");
                     }
@@ -336,6 +336,17 @@ impl TSType {
                 })
                 .collect(),
         )
+    }
+}
+
+/// Prints key of an object property, quoted if needed.
+pub(crate) fn print_object_key(key: &str, node: &impl HasPos, writer: &mut impl SourceMapWriter) {
+    if is_raw_ident(key) {
+        writer.write_for(key, node);
+    } else {
+        writer.write("\"");
+        writer.write(key);
+        writer.write("\"");
     }
 }
 

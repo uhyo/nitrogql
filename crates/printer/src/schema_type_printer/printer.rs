@@ -73,30 +73,33 @@ where
         let schema = ast_to_type_system(document);
         self.print_prelude(document);
 
+        let mut context = SchemaTypePrinterContext::new(
+            &self.options,
+            document,
+            &schema,
+            TypeTarget::OperationInput,
+        );
+
         for target in [
             TypeTarget::OperationInput,
             TypeTarget::OperationOutput,
             TypeTarget::ResolverInput,
             TypeTarget::ResolverOutput,
         ] {
-            writeln!(self.writer, "export declare namespace {target} {{");
+            context.type_target = target;
+            self.writer.write("export declare namespace ");
+            self.writer.write(target.as_str());
+            self.writer.write(" {\n");
             self.writer.indent();
-            let context = SchemaTypePrinterContext::new(&self.options, document, &schema, target);
             for def in document.definitions.iter() {
                 def.print_type(&context, self.writer)?;
                 self.writer.write("\n");
             }
             self.writer.dedent();
-            writeln!(self.writer, "}}\n");
+            self.writer.write("}\n\n");
         }
 
-        let context = SchemaTypePrinterContext::new(
-            &self.options,
-            document,
-            &schema,
-            // target is dummy
-            TypeTarget::OperationOutput,
-        );
+        // Representatives do not depend on the target of the context.
         for def in document.definitions.iter() {
             def.print_representative(&context, self.writer)?;
             self.writer.write("\n");

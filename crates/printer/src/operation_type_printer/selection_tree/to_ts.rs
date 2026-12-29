@@ -1,10 +1,11 @@
-use graphql_type_system::{NamedType, Schema, Text, Type};
-use nitrogql_ast::base::Pos;
+use graphql_type_system::{Field, NamedType, Schema, Text, Type};
+use nitrogql_ast::base::{Ident, Pos};
 use nitrogql_config_file::TypeTarget;
+use sourcemap_writer::SourceMapWriter;
 
 use crate::{
-    jsdoc::description_with_deprecation,
-    ts_types::{ObjectField, TSType, ts_types_util::ts_union},
+    jsdoc::{description_with_deprecation, print_description_with_deprecation},
+    ts_types::{ObjectField, TSType, print_object_key, ts_types_util::ts_union},
 };
 
 use super::{
@@ -31,6 +32,146 @@ pub fn generate_selection_tree_type<'src, S: Text<'src>>(
         return render_type(generate_unrendered_type(context, tree));
     }
     generate_selection_tree_type_impl(context, tree)
+}
+
+/// Prints the TypeScript representation of the selection tree.
+///
+/// The output is the same as printing the result of `generate_selection_tree_type`,
+/// but this does not build the type unless the tree refers to imported fragments.
+pub fn print_selection_tree_type<'src, S: Text<'src>>(
+    context: &GenerateSelectionTreeTypeContext<S>,
+    tree: &SelectionTree<S>,
+    writer: &mut impl SourceMapWriter,
+) {
+    // Without imports, the tree need not be searched for references.
+    if !context.fragment_imports.is_empty() && tree.has_fragment_refs() {
+        generate_selection_tree_type(context, tree).print_type(writer);
+        return;
+    }
+    print_selection_tree(context, tree, writer);
+}
+
+fn print_selection_tree<'src, S: Text<'src>>(
+    context: &GenerateSelectionTreeTypeContext<S>,
+    tree: &SelectionTree<S>,
+    writer: &mut impl SourceMapWriter,
+) {
+    let (tree, nullable) = match tree {
+        SelectionTree::NonNull(inner) => (&**inner, false),
+        tree => (tree, true),
+    };
+    match tree {
+        SelectionTree::NonNull(_) => print_selection_tree(context, tree, writer),
+        SelectionTree::List(inner) => {
+            writer.write("(");
+            print_selection_tree(context, inner, writer);
+            writer.write(")[]");
+        }
+        SelectionTree::Object(branches) if branches.is_empty() => writer.write("never"),
+        SelectionTree::Object(branches) => {
+            for (index, branch) in branches.iter().enumerate() {
+                if index > 0 {
+                    writer.write(" | ");
+                }
+                print_branch(context, branch, writer);
+            }
+        }
+    }
+    if nullable {
+        writer.write(" | null");
+    }
+}
+
+/// Prints object type of given branch.
+fn print_branch<'src, S: Text<'src>>(
+    context: &GenerateSelectionTreeTypeContext<S>,
+    branch: &SelectionTreeBranch<S>,
+    writer: &mut impl SourceMapWriter,
+) {
+    if branch.unaliased_fields.is_empty() && branch.aliased_fields.is_empty() {
+        writer.write("{}");
+        return;
+    }
+    let schema_fields = schema_fields_of(context, branch);
+    writer.write("{\n");
+    writer.indent();
+    for (field, aliased) in branch_fields(branch) {
+        if let Some(schema_field) = find_schema_field(schema_fields, field, aliased) {
+            print_description_with_deprecation(
+                schema_field
+                    .description
+                    .as_ref()
+                    .map(|d| d.inner_ref().borrow()),
+                schema_field.deprecation.as_ref(),
+                writer,
+            );
+        }
+        let key = Ident {
+            name: field.name().borrow(),
+            position: Pos::builtin(),
+        };
+        print_object_key(key.name, &key, writer);
+        match field {
+            // Omitted fields are not in the data.
+            SelectionTreeField::Empty(_) => writer.write("?: never"),
+            SelectionTreeField::Leaf(leaf) => {
+                writer.write(": ");
+                print_leaf_type(context, leaf, &branch.type_name, writer);
+            }
+            SelectionTreeField::Object(object) => {
+                writer.write(": ");
+                print_selection_tree(context, &object.selection, writer);
+            }
+        }
+        writer.write(";\n");
+    }
+    writer.dedent();
+    writer.write("}");
+}
+
+fn print_leaf_type<'src, S: Text<'src>>(
+    context: &GenerateSelectionTreeTypeContext<S>,
+    leaf: &SelectionTreeLeaf<S>,
+    parent_type_name: &str,
+    writer: &mut impl SourceMapWriter,
+) {
+    if leaf.name == "__typename" {
+        // special case for __typename
+        writer.write("\"");
+        writer.write(parent_type_name);
+        writer.write("\"");
+    } else {
+        print_output_type(context, &leaf.r#type, writer);
+    }
+}
+
+fn print_output_type<'src, S: Text<'src>>(
+    context: &GenerateSelectionTreeTypeContext<S>,
+    ty: &Type<S, Pos>,
+    writer: &mut impl SourceMapWriter,
+) {
+    let (ty, nullable) = match ty {
+        Type::NonNull(inner) => (inner.as_inner(), false),
+        ty => (ty, true),
+    };
+    match ty {
+        Type::NonNull(_) => print_output_type(context, ty, writer),
+        Type::List(inner) => {
+            writer.write("(");
+            print_output_type(context, inner.as_inner(), writer);
+            writer.write(")[]");
+        }
+        Type::Named(name) => {
+            writer.write(context.schema_root_namespace);
+            writer.write(".");
+            writer.write(TypeTarget::OperationOutput.as_str());
+            writer.write(".");
+            writer.write(name.inner_ref().borrow());
+        }
+    }
+    if nullable {
+        writer.write(" | null");
+    }
 }
 
 /// Renders given unrendered type at the type level.
@@ -241,6 +382,32 @@ fn wrap_nullability<S>(
     }
 }
 
+/// Fields of the object type that given branch is for.
+fn schema_fields_of<'a, 'src, S: Text<'src>>(
+    context: &GenerateSelectionTreeTypeContext<'a, S>,
+    branch: &SelectionTreeBranch<S>,
+) -> &'a [Field<S, Pos>] {
+    context
+        .schema
+        .get_type(&branch.type_name)
+        .and_then(|ty| ty.as_object())
+        .map_or(&[], |ty| &ty.fields)
+}
+
+/// Field in the schema whose description is copied to given field.
+fn find_schema_field<'a, 'src, S: Text<'src>>(
+    schema_fields: &'a [Field<S, Pos>],
+    field: &SelectionTreeField<S>,
+    aliased: bool,
+) -> Option<&'a Field<S, Pos>> {
+    if aliased {
+        return None;
+    }
+    schema_fields
+        .iter()
+        .find(|schema_field| *schema_field.name == *field.name())
+}
+
 /// Object type of given fields selected in given branch, with `object` giving types of object
 /// fields. Unaliased fields have the descriptions of the fields in the schema.
 fn fields_to_object<'a, 'src, S: Text<'src> + 'a>(
@@ -249,11 +416,7 @@ fn fields_to_object<'a, 'src, S: Text<'src> + 'a>(
     fields: impl Iterator<Item = (&'a SelectionTreeField<S>, bool)>,
     object: impl Fn(&SelectionTree<S>) -> TSType,
 ) -> TSType {
-    let schema_fields = context
-        .schema
-        .get_type(&branch.type_name)
-        .and_then(|ty| ty.as_object())
-        .map_or(&[][..], |ty| &ty.fields);
+    let schema_fields = schema_fields_of(context, branch);
     TSType::Object(
         fields
             .map(|(field, aliased)| {
@@ -265,9 +428,7 @@ fn fields_to_object<'a, 'src, S: Text<'src> + 'a>(
                     }
                     SelectionTreeField::Object(field) => (object(&field.selection), false),
                 };
-                let schema_field = schema_fields
-                    .iter()
-                    .find(|schema_field| !aliased && *schema_field.name == *field.name());
+                let schema_field = find_schema_field(schema_fields, field, aliased);
                 ObjectField {
                     key: field.name().to_string().into(),
                     r#type,

@@ -17,20 +17,20 @@ pub struct SchemaTypePrinterContext<'src> {
     pub options: &'src SchemaTypePrinterOptions,
     pub schema: &'src Schema<Cow<'src, str>, Pos>,
     // Mapping from Scalar name to TypeScript types.
-    pub scalar_types: HashMap<String, ScalarTypeConfig>,
+    pub scalar_types: HashMap<&'src str, ScalarTypeConfig>,
     /// Mapping from schema type name to local type name.
-    pub local_type_names: HashMap<String, String>,
+    pub local_type_names: HashMap<&'src str, Cow<'src, str>>,
     /// Current output type target.
     pub type_target: TypeTarget,
 }
 
-impl SchemaTypePrinterContext<'_> {
-    pub fn new<'src>(
+impl<'src> SchemaTypePrinterContext<'src> {
+    pub fn new(
         options: &'src SchemaTypePrinterOptions,
         document: &'src TypeSystemDocument<'src>,
         schema: &'src Schema<Cow<'src, str>, Pos>,
         type_target: TypeTarget,
-    ) -> SchemaTypePrinterContext<'src> {
+    ) -> Self {
         let scalar_types = get_scalar_types(document, options);
         let local_type_names = make_local_type_names(document, &scalar_types);
         SchemaTypePrinterContext {
@@ -44,10 +44,10 @@ impl SchemaTypePrinterContext<'_> {
 }
 
 // Generates TS Types for all scalars.
-fn get_scalar_types(
-    document: &TypeSystemDocument,
+fn get_scalar_types<'src>(
+    document: &TypeSystemDocument<'src>,
     options: &SchemaTypePrinterOptions,
-) -> HashMap<String, ScalarTypeConfig> {
+) -> HashMap<&'src str, ScalarTypeConfig> {
     document
         .definitions
         .iter()
@@ -103,12 +103,14 @@ fn get_scalar_types(
                     }
                 });
             let scalar_ts_type = scalar_type_from_config.cloned().or(directive_ts_type);
-            scalar_ts_type.map(|ty| (definition.name.name.to_owned(), ty))
+            scalar_ts_type.map(|ty| (definition.name.name, ty))
         })
         .collect()
 }
 
-fn get_bag_of_identifiers(scalar_types: &HashMap<String, ScalarTypeConfig>) -> HashSet<&str> {
+fn get_bag_of_identifiers<'a>(
+    scalar_types: &'a HashMap<&str, ScalarTypeConfig>,
+) -> HashSet<&'a str> {
     let mut result = vec![];
     for value in scalar_types.values().flat_map(|v| v.type_names()) {
         let mut start_index = 0;
@@ -132,10 +134,10 @@ fn get_bag_of_identifiers(scalar_types: &HashMap<String, ScalarTypeConfig>) -> H
     result.into_iter().collect()
 }
 
-fn make_local_type_names(
-    document: &TypeSystemDocument,
-    scalar_types: &HashMap<String, ScalarTypeConfig>,
-) -> HashMap<String, String> {
+fn make_local_type_names<'src>(
+    document: &'src TypeSystemDocument<'src>,
+    scalar_types: &HashMap<&str, ScalarTypeConfig>,
+) -> HashMap<&'src str, Cow<'src, str>> {
     // The bag is the set of identifiers that appear in TypeScript types of scalars.
     // We will use this to avoid name collisions.
     let bag = get_bag_of_identifiers(scalar_types);
@@ -149,11 +151,11 @@ fn make_local_type_names(
         .map(|definition| {
             let schema_name = definition.name().name;
             let local_name = if bag.contains(schema_name) {
-                format!("__tmp_{schema_name}")
+                Cow::Owned(format!("__tmp_{schema_name}"))
             } else {
-                schema_name.to_owned()
+                Cow::Borrowed(schema_name)
             };
-            (schema_name.to_owned(), local_name)
+            (schema_name, local_name)
         })
         .collect()
 }

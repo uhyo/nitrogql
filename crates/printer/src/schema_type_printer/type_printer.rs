@@ -1,15 +1,17 @@
-use std::{borrow::Borrow, fmt::Display};
+use std::borrow::Borrow;
 
 use crate::{
     ts_types::{
-        ObjectField, TSType,
+        ObjectField, TSType, print_object_key,
         ts_types_util::ts_union,
-        type_to_ts_type::{get_ts_type_of_type, get_ts_type_of_type_non_null},
+        type_to_ts_type::{get_ts_type_of_type_non_null, print_ts_type_of_type},
     },
     utils::interface_implementers,
 };
 use nitrogql_ast::{
-    base::{HasPos, Ident, Pos},
+    base::{HasPos, Ident},
+    directive::Directive,
+    r#type::NamedType,
     type_system::{
         EnumTypeDefinition, InputObjectTypeDefinition, InterfaceTypeDefinition,
         ObjectTypeDefinition, ScalarTypeDefinition, TypeDefinition, TypeSystemDefinition,
@@ -20,7 +22,10 @@ use nitrogql_ast::{
 use nitrogql_config_file::TypeTarget;
 use sourcemap_writer::SourceMapWriter;
 
-use crate::jsdoc::{description_with_deprecation, print_description as jsdoc_print_description};
+use crate::jsdoc::{
+    description_with_deprecation, print_description as jsdoc_print_description,
+    print_description_with_deprecation,
+};
 
 use super::{
     context::SchemaTypePrinterContext,
@@ -157,39 +162,6 @@ impl TypePrinter for ObjectTypeDefinition<'_> {
             // Object type is not used as input type.
             return Ok(());
         }
-        let type_name_ident = Ident {
-            name: "__typename",
-            position: Pos::builtin(),
-        };
-        let schema_type = context.schema.get_type(self.name.name);
-        let obj_type = TSType::object(
-            vec![(
-                &type_name_ident,
-                TSType::StringLiteral(self.name.to_string()),
-                None,
-            )]
-            .into_iter()
-            .chain(self.fields.iter().map(|field| {
-                let schema_field = schema_type
-                    .and_then(|ty| ty.as_object())
-                    .and_then(|ty| ty.fields.iter().find(|f| f.name == field.name.name));
-                (
-                    &field.name,
-                    get_ts_type_of_type(&field.r#type, |name| {
-                        let local_name = context
-                            .local_type_names
-                            .get(name.name.name)
-                            .expect("Local type name not generated");
-                        TSType::TypeVariable(local_name.as_str().into())
-                    }),
-                    make_ts_description(
-                        &field.description,
-                        &schema_field.and_then(|f| f.deprecation.as_ref()),
-                    ),
-                )
-            })),
-        );
-
         print_description(&self.description, writer);
         let local_name = context
             .local_type_names
@@ -202,7 +174,20 @@ impl TypePrinter for ObjectTypeDefinition<'_> {
             &self.name,
             local_name,
             |writer| {
-                obj_type.print_type(writer);
+                writer.write("{\n");
+                writer.indent();
+                writer.write("__typename: \"");
+                writer.write(self.name.name);
+                writer.write("\";\n");
+                for field in &self.fields {
+                    print_field_description(&field.description, &field.directives, writer);
+                    print_object_key(field.name.name, &field.name, writer);
+                    writer.write(": ");
+                    print_ts_type_of_type(&field.r#type, false, &local_name_of(context), writer);
+                    writer.write(";\n");
+                }
+                writer.dedent();
+                writer.write("}");
             },
         );
         Ok(())
@@ -237,16 +222,6 @@ impl TypePrinter for InterfaceTypeDefinition<'_> {
             // Interface is not used as input type.
             return Ok(());
         }
-        // In generated type definitions, an interface is expressed as a union of all possible concrete types.
-        let union_constituents =
-            interface_implementers(context.schema, self.name.name).map(|obj| {
-                TSType::TypeVariable({
-                    let s: &str = (obj.name).inner_ref().borrow();
-                    s.into()
-                })
-            });
-        let intf_type = ts_union(union_constituents);
-
         print_description(&self.description, writer);
         let local_name = context
             .local_type_names
@@ -258,7 +233,12 @@ impl TypePrinter for InterfaceTypeDefinition<'_> {
             &self.name,
             local_name,
             |writer| {
-                intf_type.print_type(writer);
+                // In generated type definitions, an interface is expressed as a union of all possible concrete types.
+                print_union(
+                    interface_implementers(context.schema, self.name.name),
+                    writer,
+                    |obj, writer| writer.write(obj.name.inner_ref().borrow()),
+                );
             },
         );
         Ok(())
@@ -293,12 +273,6 @@ impl TypePrinter for UnionTypeDefinition<'_> {
             // Union is not used as input type.
             return Ok(());
         }
-        let union_type = ts_union(
-            self.members
-                .iter()
-                .map(|mem| TSType::TypeVariable(mem.into())),
-        );
-
         print_description(&self.description, writer);
         let local_name = context
             .local_type_names
@@ -310,7 +284,9 @@ impl TypePrinter for UnionTypeDefinition<'_> {
             &self.name,
             local_name,
             |writer| {
-                union_type.print_type(writer);
+                print_union(&self.members, writer, |member, writer| {
+                    writer.write_for(member.name, member)
+                });
             },
         );
         Ok(())
@@ -341,13 +317,6 @@ impl TypePrinter for EnumTypeDefinition<'_> {
         context: &SchemaTypePrinterContext,
         writer: &mut impl SourceMapWriter,
     ) -> SchemaTypePrinterResult<()> {
-        let enum_type = TSType::Union(
-            self.values
-                .iter()
-                .map(|mem| TSType::StringLiteral(mem.name.to_string()))
-                .collect(),
-        );
-
         print_description(&self.description, writer);
         let local_name = context
             .local_type_names
@@ -359,7 +328,11 @@ impl TypePrinter for EnumTypeDefinition<'_> {
             &self.name,
             local_name,
             |writer| {
-                enum_type.print_type(writer);
+                print_union(&self.values, writer, |value, writer| {
+                    writer.write("\"");
+                    writer.write(value.name.name);
+                    writer.write("\"");
+                });
             },
         );
         Ok(())
@@ -408,106 +381,23 @@ impl TypePrinter for InputObjectTypeDefinition<'_> {
             // Input object is not used as output type.
             return Ok(());
         }
-        let schema_type = context.schema.get_type(self.name.name);
-        let is_one_of = self.directives.iter().any(|d| d.name.name == "oneOf");
-        let obj_type = if is_one_of {
-            // A @oneOf input object is printed as a union of
-            // single-field object types.
-            ts_union(self.fields.iter().enumerate().map(|(selected_index, _)| {
-                TSType::Object(
-                    self.fields
-                        .iter()
-                        .enumerate()
-                        .map(|(index, field)| {
-                            if index != selected_index {
-                                return ObjectField {
-                                    key: (&field.name).into(),
-                                    r#type: TSType::Never,
-                                    readonly: true,
-                                    optional: true,
-                                    description: None,
-                                };
-                            }
-                            let schema_field = schema_type
-                                .and_then(|t| t.as_input_object())
-                                .and_then(|t| t.fields.iter().find(|f| f.name == field.name.name))
-                                .expect("Type system error");
-
-                            // The selected field must be given a non-null value.
-                            let ts_type = get_ts_type_of_type_non_null(&field.r#type, |name| {
-                                let local_name = context
-                                    .local_type_names
-                                    .get(name.name.name)
-                                    .expect("Local type name not generated");
-                                TSType::TypeVariable(local_name.as_str().into())
-                            })
-                            .into_readonly();
-                            ObjectField {
-                                key: (&field.name).into(),
-                                r#type: ts_type,
-                                readonly: true,
-                                optional: false,
-                                description: make_ts_description(
-                                    &field.description,
-                                    &schema_field.deprecation,
-                                ),
-                            }
-                        })
-                        .collect(),
-                )
-            }))
-        } else {
-            TSType::Object(
-                self.fields
-                    .iter()
-                    .map(|field| {
-                        let schema_field = schema_type
-                            .and_then(|t| t.as_input_object())
-                            .and_then(|t| t.fields.iter().find(|f| f.name == field.name.name))
-                            .expect("Type system error");
-
-                        let ts_type = get_ts_type_of_type(&field.r#type, |name| {
-                            let local_name = context
-                                .local_type_names
-                                .get(name.name.name)
-                                .expect("Local type name not generated");
-                            TSType::TypeVariable(local_name.as_str().into())
-                        })
-                        .into_readonly();
-                        let is_optional = context.options.input_nullable_field_is_optional
-                            && !field.r#type.is_nonnull();
-                        let ts_type = if is_optional {
-                            TSType::Union(vec![ts_type, TSType::Undefined])
-                        } else {
-                            ts_type
-                        };
-                        ObjectField {
-                            key: (&field.name).into(),
-                            r#type: ts_type,
-                            readonly: true,
-                            optional: is_optional,
-                            description: make_ts_description(
-                                &field.description,
-                                &schema_field.deprecation,
-                            ),
-                        }
-                    })
-                    .collect(),
-            )
-        };
-
         print_description(&self.description, writer);
         let local_name = context
             .local_type_names
             .get(self.name.name)
             .expect("Local type name not generated");
+        let is_one_of = self.directives.iter().any(|d| d.name.name == "oneOf");
         export_type(
             writer,
             &self.input_keyword,
             &self.name,
             local_name,
             |writer| {
-                obj_type.print_type(writer);
+                if is_one_of {
+                    one_of_input_type(self, context).print_type(writer);
+                } else {
+                    print_input_fields(self, context, writer);
+                }
             },
         );
         Ok(())
@@ -529,6 +419,106 @@ impl TypePrinter for InputObjectTypeDefinition<'_> {
             TypeTarget::ResolverInput,
         );
         Ok(())
+    }
+}
+
+/// Prints object type of given input object.
+fn print_input_fields(
+    def: &InputObjectTypeDefinition,
+    context: &SchemaTypePrinterContext,
+    writer: &mut impl SourceMapWriter,
+) {
+    if def.fields.is_empty() {
+        writer.write("{}");
+        return;
+    }
+    writer.write("{\n");
+    writer.indent();
+    for field in &def.fields {
+        let is_optional =
+            context.options.input_nullable_field_is_optional && !field.r#type.is_nonnull();
+        print_field_description(&field.description, &field.directives, writer);
+        writer.write("readonly ");
+        print_object_key(field.name.name, &field.name, writer);
+        writer.write(if is_optional { "?: " } else { ": " });
+        print_ts_type_of_type(&field.r#type, true, &local_name_of(context), writer);
+        if is_optional {
+            writer.write(" | undefined");
+        }
+        writer.write(";\n");
+    }
+    writer.dedent();
+    writer.write("}");
+}
+
+/// Type of a @oneOf input object, which is a union of single-field object types.
+fn one_of_input_type(
+    def: &InputObjectTypeDefinition,
+    context: &SchemaTypePrinterContext,
+) -> TSType {
+    let local_name_of = local_name_of(context);
+    ts_union((0..def.fields.len()).map(|selected_index| {
+        TSType::Object(
+            def.fields
+                .iter()
+                .enumerate()
+                .map(|(index, field)| {
+                    if index != selected_index {
+                        return ObjectField {
+                            key: (&field.name).into(),
+                            r#type: TSType::Never,
+                            readonly: true,
+                            optional: true,
+                            description: None,
+                        };
+                    }
+                    // The selected field must be given a non-null value.
+                    let ts_type = get_ts_type_of_type_non_null(&field.r#type, |name| {
+                        TSType::TypeVariable(local_name_of(name).into())
+                    })
+                    .into_readonly();
+                    ObjectField {
+                        key: (&field.name).into(),
+                        r#type: ts_type,
+                        readonly: true,
+                        optional: false,
+                        description: description_with_deprecation(
+                            field.description.as_ref().map(|d| d.value.as_str()),
+                            deprecation_reason(&field.directives),
+                        ),
+                    }
+                })
+                .collect(),
+        )
+    }))
+}
+
+/// Returns a function that maps types in the schema to their local type names.
+fn local_name_of<'a>(context: &'a SchemaTypePrinterContext) -> impl Fn(&NamedType) -> &'a str {
+    |name| {
+        context
+            .local_type_names
+            .get(name.name.name)
+            .expect("Local type name not generated")
+    }
+}
+
+/// Prints a union of given items, or `never` if there are none.
+fn print_union<T, Writer: SourceMapWriter>(
+    items: impl IntoIterator<Item = T>,
+    writer: &mut Writer,
+    print_item: impl Fn(T, &mut Writer),
+) {
+    let mut is_empty = true;
+    for item in items {
+        if !is_empty {
+            writer.write(" | ");
+        }
+        is_empty = false;
+        print_item(item, writer);
+    }
+    if is_empty {
+        writer.write("never");
     }
 }
 
@@ -568,16 +558,23 @@ fn export_representative(
     if schema_name.name == local_name {
         writer.write_for("export type ", type_keyword);
         writer.write_for(local_name, schema_name);
-        writeln!(writer, " = {target}.{local_name};");
+        writer.write(" = ");
+        writer.write(target.as_str());
+        writer.write(".");
+        writer.write(local_name);
+        writer.write(";\n");
     } else {
         writer.write_for("type ", type_keyword);
         writer.write_for(local_name, schema_name);
-        writeln!(writer, " = {target}.{schema_name};");
-        writeln!(
-            writer,
-            "export type {{ {local_name} as {} }};",
-            schema_name.name
-        );
+        writer.write(" = ");
+        writer.write(target.as_str());
+        writer.write(".");
+        writer.write(schema_name.name);
+        writer.write(";\nexport type { ");
+        writer.write(local_name);
+        writer.write(" as ");
+        writer.write(schema_name.name);
+        writer.write(" };\n");
     }
 }
 
@@ -587,15 +584,29 @@ fn print_description(description: &Option<StringValue>, writer: &mut impl Source
     }
 }
 
-/// Combines description and deprecation reason into a single string.
-fn make_ts_description(
+/// Prints description of a field, combined with the reason in its `@deprecated` directive.
+fn print_field_description(
     description: &Option<StringValue>,
-    deprecation: &Option<impl Display>,
-) -> Option<String> {
-    description_with_deprecation(
-        description
-            .as_ref()
-            .map(|description| description.value.as_str()),
-        deprecation.as_ref(),
-    )
+    directives: &[Directive],
+    writer: &mut impl SourceMapWriter,
+) {
+    print_description_with_deprecation(
+        description.as_ref().map(|d| d.value.as_str()),
+        deprecation_reason(directives),
+        writer,
+    );
+}
+
+/// Returns the deprecation reason if there is a `@deprecated` directive.
+/// This gives the same result as the conversion by `ast_to_type_system`.
+fn deprecation_reason<'a>(directives: &'a [Directive]) -> Option<&'a str> {
+    let deprecated = directives.iter().find(|d| d.name.name == "deprecated")?;
+    let reason = deprecated
+        .arguments
+        .iter()
+        .flatten()
+        .find(|(name, _)| name.name == "reason")
+        .and_then(|(_, value)| value.as_string());
+    // Default value is from the spec
+    Some(reason.map_or("No longer supported", |reason| &reason.value))
 }

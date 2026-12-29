@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use graphql_type_system::Text;
+use itertools::Itertools;
 
 use super::selection_tree::{
     SelectionTree, SelectionTreeBranch, SelectionTreeEmptyLeaf, SelectionTreeField,
@@ -21,6 +22,10 @@ pub struct FieldShapeMismatch<S> {
 pub fn deep_merge_selection_tree<'src, S: Text<'src>>(
     fields: impl IntoIterator<Item = SelectionTreeField<S>>,
 ) -> Result<Vec<SelectionTreeField<S>>, FieldShapeMismatch<S>> {
+    let fields = fields.into_iter().collect::<Vec<_>>();
+    if has_distinct_names(&fields) {
+        return Ok(fields);
+    }
     let mut seen_fields = HashSet::<S>::new();
     let mut new_fields = Vec::<SelectionTreeField<S>>::new();
     for field in fields {
@@ -43,6 +48,19 @@ pub fn deep_merge_selection_tree<'src, S: Text<'src>>(
         }
     }
     Ok(new_fields)
+}
+
+/// Returns whether names of given fields are all different, in which case there is nothing to merge.
+fn has_distinct_names<'src, S: Text<'src>>(fields: &[SelectionTreeField<S>]) -> bool {
+    // Comparing all pairs is faster than hashing names when there are only a few fields.
+    if fields.len() <= 16 {
+        fields
+            .iter()
+            .array_combinations()
+            .all(|[left, right]| left.name() != right.name())
+    } else {
+        fields.iter().map(SelectionTreeField::name).all_unique()
+    }
 }
 
 /// Merges two fields of the same name.

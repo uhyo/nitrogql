@@ -29,6 +29,23 @@ pub fn description_with_deprecation(
     }
 }
 
+/// Prints description combined with deprecation reason as a JSDoc comment.
+/// Prints nothing if there is neither.
+pub fn print_description_with_deprecation(
+    description: Option<&str>,
+    deprecation: Option<impl Display>,
+    writer: &mut impl SourceMapWriter,
+) {
+    match (description, deprecation) {
+        (Some(description), None) => print_description(description, writer),
+        (description, deprecation) => {
+            if let Some(text) = description_with_deprecation(description, deprecation) {
+                print_description(&text, writer);
+            }
+        }
+    }
+}
+
 /// Removes extra indentation and surrounding empty lines from given string.
 /// Note: returned string includes final '\n'.
 fn dedent(value: &str) -> String {

@@ -15,7 +15,6 @@ use nitrogql_ast::{
     variable::VariablesDefinition,
 };
 use nitrogql_config_file::TypeTarget;
-use nitrogql_semantics::direct_fields_of_output_type;
 
 use super::{
     super::ts_types::{TSType, ts_types_util::ts_intersection},
@@ -35,6 +34,9 @@ pub struct QueryTypePrinterContext<'a, 'src, S: Text<'src>> {
     pub options: &'a OperationTypePrinterOptions,
     pub schema: &'a Schema<S, Pos>,
     pub fragment_definitions: &'a HashMap<&'src str, &'a FragmentDefinition<'src>>,
+    /// Whether selection sets may have `@skip` or `@include`.
+    /// If false, they are not searched for boolean variables.
+    pub has_skip_or_include: bool,
 }
 
 impl<'src, S: Text<'src>> QueryTypePrinterContext<'_, 'src, S> {
@@ -127,7 +129,11 @@ fn generate_branching_conditions<'a, 'src, S: Text<'src>>(
     };
     // multi_cartesian_product cannot handle the case where there are no variables.
     // See: https://github.com/rust-itertools/itertools/issues/337
-    let boolean_variables = get_boolean_variables(context, selection_set)?;
+    let boolean_variables = if context.has_skip_or_include {
+        get_boolean_variables(context, selection_set)?
+    } else {
+        vec![]
+    };
     let boolean_variables = if boolean_variables.is_empty() {
         Either::Left(once(vec![]))
     } else {
@@ -230,18 +236,6 @@ fn get_fields_for_selection_set<'a, 'src, S: Text<'src>>(
     selection_set: &'a SelectionSet<'src>,
     branch: &'a BranchingCondition<'a, S>,
 ) -> OperationTypePrinterResult<SelectedFields<S>> {
-    let parent_type_name = &branch.parent_obj.name;
-    let parent_fields = context
-        .schema
-        .get_type(parent_type_name)
-        .and_then(|def| direct_fields_of_output_type(def))
-        .ok_or_else(|| {
-            OperationTypePrinterErrorMessage::UnknownType {
-                name: parent_type_name.to_string(),
-            }
-            .with_pos(selection_set.position)
-        })?;
-
     let mut types_for_simple_fields = vec![];
     for sel in &selection_set.selections {
         let Selection::Field(field) = sel else {
@@ -263,13 +257,15 @@ fn get_fields_for_selection_set<'a, 'src, S: Text<'src>>(
                 ))),
             })
         } else {
-            let field_def = parent_fields
+            let field_def = branch
+                .parent_obj
+                .fields
                 .iter()
                 .find(|parent_field| parent_field.name.inner_ref().borrow() == field_name)
                 .ok_or_else(|| {
                     OperationTypePrinterErrorMessage::UnknownField {
                         field: field_name.to_owned(),
-                        type_name: parent_type_name.to_string(),
+                        type_name: branch.parent_obj.name.to_string(),
                     }
                     .with_pos(field.name.position)
                 })?;

@@ -202,9 +202,7 @@ impl<T: OperationTypeSource> OperationPrinterVisitor for OperationTypePrinterVis
         writer.write("type ");
         writer.write_for(&result_type_name, &operation.name_pos());
         writer.write_for(" = ", &operation.selection_set);
-        self.types
-            .operation_result_type(operation)?
-            .print_type(writer);
+        self.types.print_operation_result_type(operation, writer)?;
         writer.write(";\n\n");
 
         let input_variable_type = self.types.operation_variables_type(operation)?;
@@ -285,14 +283,15 @@ impl<T: OperationTypeSource> OperationPrinterVisitor for OperationTypePrinterVis
 
         writer.write_for(&fragment_type_name, &fragment.name);
 
-        let types = self
-            .types
-            .fragment_types(fragment, self.options.export_fragment_trees)?;
         writer.write(" = ");
-        types.data.print_type(writer);
+        let tree = self.types.print_fragment_data_type(
+            fragment,
+            self.options.export_fragment_trees,
+            writer,
+        )?;
         writer.write(";\n\n");
 
-        if let Some(tree) = types.tree {
+        if let Some(tree) = tree {
             self.fragment_trees
                 .borrow_mut()
                 .push((fragment.name.name.to_owned(), tree));

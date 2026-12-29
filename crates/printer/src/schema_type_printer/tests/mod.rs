@@ -355,6 +355,88 @@ fn enum_runtime() {
     assert_snapshot!(printed);
 }
 
+#[test]
+fn input_nullable_nested_lists_and_deprecated() {
+    let doc = parse_type_system_document(
+        r#"
+        scalar String
+
+        input Filter {
+            requiredMatrix: [[String!]!]!
+            nullableMatrix: [[String]]
+            "Old filter"
+            oldList: [String] @deprecated(reason: "Use nullableMatrix")
+            legacy: String @deprecated
+        }
+
+        type Query {
+            search(filter: Filter): [[String]]
+        }
+        "#,
+        0,
+    )
+    .unwrap();
+    let doc = resolve_schema_extensions(doc).unwrap();
+
+    let optional_true = print_document(
+        &doc,
+        SchemaTypePrinterOptions {
+            input_nullable_field_is_optional: true,
+            ..SchemaTypePrinterOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        optional_true.contains(
+            r#"  export type Filter = {
+    readonly requiredMatrix: readonly (readonly (String)[])[];
+    readonly nullableMatrix?: readonly (readonly (String | null)[] | null)[] | null | undefined;
+    /**
+     * Old filter
+     * @deprecated Use nullableMatrix
+     */
+    readonly oldList?: readonly (String | null)[] | null | undefined;
+    /**
+     * @deprecated No longer supported
+     */
+    readonly legacy?: String | null | undefined;
+  };"#
+        ),
+        "{optional_true}"
+    );
+    assert!(
+        optional_true.contains("    search: ((String | null)[] | null)[] | null;"),
+        "{optional_true}"
+    );
+
+    let optional_false = print_document(
+        &doc,
+        SchemaTypePrinterOptions {
+            input_nullable_field_is_optional: false,
+            ..SchemaTypePrinterOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        optional_false.contains(
+            r#"  export type Filter = {
+    readonly requiredMatrix: readonly (readonly (String)[])[];
+    readonly nullableMatrix: readonly (readonly (String | null)[] | null)[] | null;
+    /**
+     * Old filter
+     * @deprecated Use nullableMatrix
+     */
+    readonly oldList: readonly (String | null)[] | null;
+    /**
+     * @deprecated No longer supported
+     */
+    readonly legacy: String | null;
+  };"#
+        ),
+        "{optional_false}"
+    );
+}
+
 fn print_document(
     document: &TypeSystemDocument,
     options: SchemaTypePrinterOptions,
