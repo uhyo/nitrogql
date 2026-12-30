@@ -24,6 +24,11 @@ pub enum CliError {
     CannotEmitRuntimeToDts,
     #[error("Failed to calculate source map file name for '{path}'.")]
     FailedToCalculateSourceMapFileName { path: PathBuf },
+    #[error("Failed to read '{path}': {source}")]
+    CannotReadFile {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     #[error("{0}")]
     GlobError(String),
     #[error("Command not successful: {0}")]
