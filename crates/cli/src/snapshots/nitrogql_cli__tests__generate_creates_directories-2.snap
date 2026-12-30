@@ -1,0 +1,5 @@
+---
+source: crates/cli/src/tests.rs
+expression: "fs::read_to_string(root.join(\"app/a.d.graphql.ts.map\")).unwrap()"
+---
+{"version":3,"file":"a.d.graphql.ts","sourceRoot":"","sources":["..\/schema\/schema.graphql",".\/a.graphql"],"names":["A"],"mappings":";;;KCAMA,OAAC,AAAC;;;;KAAFA,UAAC;;cAADA,MAAC,AAAC"}

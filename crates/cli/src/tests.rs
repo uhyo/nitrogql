@@ -228,6 +228,272 @@ query UsesInvalid {
     assert_snapshot!(output);
 }
 
+/// Source of an operation that is large enough for differences in timing to matter.
+fn large_operation(name: &str) -> String {
+    let fields: String = (0..200).map(|n| format!("  {name}{n}: me\n")).collect();
+    format!("query {name} {{\n{fields}}}\n")
+}
+
+/// Returns paths of all files in given directory.
+fn list_files(dir: &Path) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .unwrap()
+        .flat_map(|entry| {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                list_files(&path)
+            } else {
+                vec![path]
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn generate_creates_directories() {
+    let root = setup(
+        "generate-creates-directories",
+        &[
+            (
+                "graphql.config.yaml",
+                "
+schema: ./schema/*.graphql
+documents: ./app/**/*.graphql
+extensions:
+  nitrogql:
+    generate:
+      schemaOutput: ./generated/types/schema.d.ts
+      serverGraphqlOutput: ./generated/server/schema.ts
+      resolversOutput: ./generated/types/resolvers.d.ts
+",
+            ),
+            ("schema/schema.graphql", SCHEMA),
+            ("app/b.graphql", "query B {\n  me\n}\n"),
+            ("app/a.graphql", "query A {\n  me\n}\n"),
+        ],
+    );
+    let (code, output) = run(&root, &["generate"], OutputFormat::Json);
+    assert_eq!(code, 0, "{output}");
+    assert_snapshot!(output);
+    let declaration = fs::read_to_string(root.join("app/a.d.graphql.ts")).unwrap();
+    assert!(declaration.ends_with("\n\n//# sourceMappingURL=a.d.graphql.ts.map\n"));
+    assert_snapshot!(fs::read_to_string(root.join("app/a.d.graphql.ts.map")).unwrap());
+    for path in [
+        "generated/types/schema.d.ts",
+        "generated/types/schema.d.ts.map",
+        "generated/server/schema.ts",
+        "generated/types/resolvers.d.ts",
+        "generated/types/resolvers.d.ts.map",
+    ] {
+        assert!(root.join(path).is_file(), "{path}");
+    }
+}
+
+#[test]
+fn generate_last_of_colliding_files_remains() {
+    let mut files = vec![
+        (
+            "graphql.config.yaml".to_owned(),
+            "
+schema: ./schema/*.graphql
+documents: ./app/**/*.{gql,graphql}
+extensions:
+  nitrogql:
+    generate:
+      schemaOutput: ./schema.d.ts
+"
+            .to_owned(),
+        ),
+        ("schema/schema.graphql".to_owned(), SCHEMA.to_owned()),
+    ];
+    for n in 0..20 {
+        // Writing the first one takes longer.
+        files.push((format!("app/f{n}.gql"), large_operation("Gql")));
+        files.push((
+            format!("app/f{n}.graphql"),
+            "query GraphQL {\n  me\n}\n".to_owned(),
+        ));
+    }
+    let files: Vec<_> = files
+        .iter()
+        .map(|(p, c)| (p.as_str(), c.as_str()))
+        .collect();
+    let root = setup("generate-colliding", &files);
+    let (code, output) = run(&root, &["generate"], OutputFormat::Json);
+    assert_eq!(code, 0, "{output}");
+    for n in 0..20 {
+        // Both are reported.
+        assert_eq!(output.matches(&format!("f{n}.d.graphql.ts\"")).count(), 2);
+        let declaration = fs::read_to_string(root.join(format!("app/f{n}.d.graphql.ts"))).unwrap();
+        let source_map =
+            fs::read_to_string(root.join(format!("app/f{n}.d.graphql.ts.map"))).unwrap();
+        assert!(declaration.contains("GraphQLResult"), "{declaration}");
+        assert!(
+            source_map.contains(&format!("f{n}.graphql\"")),
+            "{source_map}"
+        );
+    }
+}
+
+#[test]
+fn generate_writes_nothing_on_error() {
+    // The name of the source map cannot be calculated from this path.
+    for output in ["resolversOutput: ..", "schemaOutput: .."] {
+        let config = format!(
+            "{CONFIG}
+extensions:
+  nitrogql:
+    generate:
+      schemaModuleSpecifier: \"@/schema\"
+      serverGraphqlOutput: ./server.ts
+      {output}
+"
+        );
+        let files = [
+            ("graphql.config.yaml", config.as_str()),
+            ("schema/schema.graphql", SCHEMA),
+            ("app/a.graphql", "query A {\n  me\n}\n"),
+        ];
+        let root = setup("generate-writes-nothing-on-error", &files);
+        let (code, output) = run(&root, &["generate"], OutputFormat::Json);
+        assert_eq!(code, 1);
+        assert!(output.contains("Failed to calculate source map file name"));
+        assert!(output.contains(r#""generate":{"files":[]}"#), "{output}");
+        assert_eq!(list_files(&root).len(), files.len());
+    }
+}
+
+#[test]
+fn generate_reports_only_written_files() {
+    let root = setup(
+        "generate-reports-only-written-files",
+        &[
+            (
+                "graphql.config.yaml",
+                &format!(
+                    "{CONFIG}
+extensions:
+  nitrogql:
+    generate:
+      schemaOutput: ./schema.d.ts
+"
+                ),
+            ),
+            ("schema/schema.graphql", SCHEMA),
+            ("app/a.graphql", "query A {\n  me\n}\n"),
+            ("app/b.graphql", "query B {\n  me\n}\n"),
+            ("app/c.graphql", "query C {\n  me\n}\n"),
+            // There is a directory at the path of an output.
+            ("app/b.d.graphql.ts/file", ""),
+        ],
+    );
+    let (code, output) = run(&root, &["generate"], OutputFormat::Json);
+    assert_eq!(code, 1);
+    let reported = |path: &str| output.contains(&format!("{path}\""));
+    assert!(!reported("b.d.graphql.ts"), "{output}");
+    for path in ["a.d.graphql.ts", "b.d.graphql.ts.map", "c.d.graphql.ts"] {
+        assert!(reported(path), "{output}");
+        assert!(root.join("app").join(path).is_file());
+    }
+}
+
+#[test]
+fn generate_ancestor_output_path_is_deterministic() {
+    let root = setup(
+        "generate-ancestor-output",
+        &[
+            (
+                "graphql.config.yaml",
+                &format!(
+                    "{CONFIG}
+extensions:
+  nitrogql:
+    generate:
+      schemaOutput: ./generated
+      serverGraphqlOutput: ./generated/server.ts
+"
+                ),
+            ),
+            ("schema/schema.graphql", SCHEMA),
+            ("app/a.graphql", "query A {\n  me\n}\n"),
+        ],
+    );
+    let (code, output) = run(&root, &["generate"], OutputFormat::Json);
+    assert_eq!(code, 1, "{output}");
+    // schemaOutput is written first as a file, so serverGraphqlOutput fails deterministically.
+    assert!(root.join("generated").is_file());
+    assert!(output.contains(r#"generated""#), "{output}");
+    assert!(!output.contains("server.ts"), "{output}");
+}
+
+#[cfg(unix)]
+#[test]
+fn generate_symlink_output_is_deterministic() {
+    let root = setup(
+        "generate-symlink-output",
+        &[
+            (
+                "graphql.config.yaml",
+                &format!(
+                    "{CONFIG}
+extensions:
+  nitrogql:
+    generate:
+      schemaOutput: ./schema.d.ts
+"
+                ),
+            ),
+            ("schema/schema.graphql", SCHEMA),
+            ("app/a.graphql", &large_operation("First")),
+            ("app/b.graphql", "query Second {\n  me\n}\n"),
+        ],
+    );
+    std::os::unix::fs::symlink(
+        root.join("app/b.d.graphql.ts"),
+        root.join("app/a.d.graphql.ts"),
+    )
+    .unwrap();
+    let (code, output) = run(&root, &["generate"], OutputFormat::Json);
+    assert_eq!(code, 0, "{output}");
+    let contents = fs::read_to_string(root.join("app/b.d.graphql.ts")).unwrap();
+    assert!(contents.contains("SecondResult"), "{contents}");
+}
+
+#[test]
+fn generate_reports_first_of_multiple_generation_errors() {
+    let config = format!(
+        "{CONFIG}
+extensions:
+  nitrogql:
+    generate:
+      schemaOutput: ..
+      resolversOutput: ../..
+"
+    );
+    let root = setup(
+        "generate-multiple-errors",
+        &[
+            ("graphql.config.yaml", config.as_str()),
+            ("schema/schema.graphql", SCHEMA),
+            ("app/a.graphql", "query A {\n  me\n}\n"),
+        ],
+    );
+    let (code, output) = run(&root, &["generate"], OutputFormat::Json);
+    assert_eq!(code, 1, "{output}");
+    // Both schemaOutput and resolversOutput fail; the first one (`..`, not `../..`) is reported.
+    assert!(
+        output.contains("Failed to calculate source map file name"),
+        "{output}"
+    );
+    assert!(
+        output.contains(r"<root>\/..'") || output.contains(r"<root>\\..'"),
+        "{output}"
+    );
+    assert!(!output.contains(r"..\/.."), "{output}");
+    assert!(!output.contains(r"..\\.."), "{output}");
+    assert!(output.contains(r#""generate":{"files":[]}"#), "{output}");
+}
+
 /// A matched file that cannot be read reports which file failed.
 #[cfg(unix)]
 #[test]
