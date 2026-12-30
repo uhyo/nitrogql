@@ -368,7 +368,13 @@ fn load_glob_files<'a, S: AsRef<str> + 'a>(
     paths
         .into_iter()
         .zip(contents)
-        .map(|(path, content)| Ok((path, content?)))
+        .map(|(path, content)| {
+            let content = content.map_err(|source| CliError::CannotReadFile {
+                path: path.clone(),
+                source,
+            })?;
+            Ok((path, content))
+        })
         .collect()
 }
 

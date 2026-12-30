@@ -493,3 +493,22 @@ extensions:
     assert!(!output.contains(r"..\\.."), "{output}");
     assert!(output.contains(r#""generate":{"files":[]}"#), "{output}");
 }
+
+/// A matched file that cannot be read reports which file failed.
+#[cfg(unix)]
+#[test]
+fn unreadable_matched_file_error_names_the_file() {
+    let root = setup(
+        "unreadable-matched-file",
+        &[
+            ("graphql.config.yaml", CONFIG),
+            ("schema/schema.graphql", SCHEMA),
+            ("app/b.graphql", "query B {\n  me\n}\n"),
+        ],
+    );
+    std::os::unix::fs::symlink("nowhere", root.join("app/old.graphql")).unwrap();
+    let (code, output) = run(&root, &["check"], OutputFormat::Json);
+    assert_eq!(code, 1);
+    assert!(output.contains("old.graphql"), "{output}");
+    assert!(output.contains("No such file or directory"), "{output}");
+}
