@@ -1,6 +1,6 @@
 {
   "name": "@nitrogql/rollup-plugin",
-  "version": "2.2.0",
+  "version": "3.0.0-beta.0",
   "description": "GraphQL + TypeScript toolchain",
   "repository": {
     "type": "git",
@@ -29,7 +29,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@nitrogql/loader-core": "2.2.0",
+    "@nitrogql/loader-core": "3.0.0-beta.0",
     "@rollup/pluginutils": "^5.0.2"
   }
 }
