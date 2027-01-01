@@ -9,8 +9,7 @@ export const blogPostRelease3_0: ArticleMetadata = {
   shortDescription: `nitrogql 3.0 drops the WebAssembly build of the CLI, which now always runs as native code.
 With a new parser and multi-threaded processing, nitrogql check and generate are about three times faster than in 2.2.
 `,
-  // TODO: set to the release date
-  publishDate: new Date("2027-01-01T00:00Z"),
+  publishDate: new Date("2027-01-02T00:00Z"),
   render,
 };
 
