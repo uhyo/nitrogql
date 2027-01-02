@@ -9,8 +9,10 @@ import { blogPostRelease1_7 } from "./release-1.7";
 import { blogPostRelease2_0 } from "./release-2.0";
 import { blogPostRelease2_1 } from "./release-2.1";
 import { blogPostRelease2_2 } from "./release-2.2";
+import { blogPostRelease3_0 } from "./release-3.0";
 
 export const articles = [
+  blogPostRelease3_0,
   blogPostRelease2_2,
   blogPostRelease2_1,
   blogPostRelease2_0,
